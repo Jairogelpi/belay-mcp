@@ -597,24 +597,48 @@ not be moved, recreated, or force-updated to change that history.
 v0.1.0" above; E21-E23 are release/governance work — quality gates,
 zero-config connect, and this prerelease process itself — tracked in
 [`CHANGELOG.md`](CHANGELOG.md) rather than the entrega table, since they
-don't add spec-numbered product behavior). `v0.2.0a1` is the planned next
-GitHub prerelease — see
-[`.github/workflows/release.yaml`](.github/workflows/release.yaml),
+don't add spec-numbered product behavior).
+
+`v0.2.0a1` **is cut and published** as a GitHub prerelease — see
+[`.github/workflows/release.yaml`](.github/workflows/release.yaml) and
 [`docs/release-runbook.md`](docs/release-runbook.md) (E23 — the exact
 pre-tag gate, immutable-tag recovery procedure, and GitHub settings
-rollout order), and [`CHANGELOG.md`](CHANGELOG.md); it has not been cut
-yet, and no GitHub Release or PyPI publication should be assumed to exist
-until it is. When it is cut, the release will build source + wheel +
-Linux/macOS/Windows binaries from one immutable tagged commit, gated on
-nine required CI checks (`scripts/release_preflight.py
-REQUIRED_CHECK_NAMES`) all green on that exact commit first — see the
-runbook for the full procedure. `main` protection and mandatory checks
-are applied only after that first verified prerelease exists (E23 Task
-9), not before.
+rollout order). The tag resolved to commit `74df664` on `main`; the first
+`push`-triggered workflow run failed, was repaired and re-dispatched per
+the runbook's documented failure-recovery procedure (never moving or
+recreating the tag), and the re-run succeeded. All five artifact classes
+(sdist, wheel, Linux/macOS/Windows binaries) were re-downloaded and
+verified against the tag with `scripts/release_preflight.py
+verify-artifacts` — exits 0, every artifact present, non-empty and
+version-matched:
 
-An npm wrapper package (`npm/`, also `belay-mcp`) is written and locally
-verified but likewise **not published to npm yet** — same manual step,
-same reason.
+```bash
+gh release view v0.2.0a1 --repo Jairogelpi/belay-mcp
+gh release download v0.2.0a1 --repo Jairogelpi/belay-mcp --dir /tmp/release-verify
+python scripts/release_preflight.py verify-artifacts --tag v0.2.0a1 --directory /tmp/release-verify
+```
+
+**PyPI and npm publication remain deliberately unpublished.**
+`PYPI_PUBLISH_ENABLED` is absent from repo variables by design (confirmed
+via `gh variable list`), so the release workflow correctly skipped PyPI —
+this isn't a failure, it's the honest default until PyPI Trusted
+Publishing is configured on pypi.org's project side, which is a one-time,
+account-owner-only web action nothing in this repo or CI can do for
+itself. `pypi.org/pypi/belay-mcp` and `registry.npmjs.org/belay-mcp` both
+currently 404. The npm wrapper package (`npm/`, also `belay-mcp`) is
+written and locally verified but likewise not published — same gate,
+same reason. Until either is configured, `pip install belay-mcp` /
+`npx belay-mcp` will not work; use the GitHub release binaries, the
+source install, or the `pipx`/one-line installers above.
+
+`main` protection (E23 Task 9) is applied: a `main-protection` ruleset
+requires a pull request (0 mandatory reviewer approvals) and all nine of
+the same required status checks named above, before any push to `main` —
+confirmed via `gh api repos/Jairogelpi/belay-mcp/rulesets`. Repository
+admins can still bypass it (GitHub's built-in admin-bypass, not a gap
+specific to this ruleset); this revision's own README/CHANGELOG commit
+was one such admin-bypassed direct push, logged as "Bypassed rule
+violations" by `git push`.
 
 ## Contributing
 

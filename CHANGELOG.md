@@ -23,6 +23,8 @@ once it reaches 1.0.
 
 ### Added
 
+- **Release status correction:** README's "Release status" section claimed `v0.2.0a1` "has not been cut yet"; it was, a month prior (2026-08-18, commit `74df664`), as a verified GitHub prerelease with all five artifact classes -- re-confirmed here via `gh release view`, a fresh `gh release download`, and `scripts/release_preflight.py verify-artifacts` (exits 0). PyPI/npm remain correctly unpublished (`PYPI_PUBLISH_ENABLED` absent by design, both registries 404) -- that part of the original claim was accurate and is unchanged. Also confirmed and documented the live `main-protection` ruleset (PR required, nine required status checks, admin-bypassable) via `gh api repos/.../rulesets`.
+
 - **Demo GIF:** `docs/assets/belay-demo.gif` closes the gap documented in the previous entry below and in [ADR 0009](docs/adr/0009-e9-demo-docs-polish.md) -- `vhs` still isn't available in the environment that built this, so it was rendered with [`agg`](https://github.com/asciinema/agg) instead, from a hand-built asciicast containing `python examples/demo.py --oops`'s actual captured stdout (command and output real; only keystroke/frame timing is synthetic). `examples/demo.tape` remains the canonical `vhs` regeneration path once the binary is available.
 
 - **E23 (Tasks 1-5) -- prerelease governance and recoverability:**
