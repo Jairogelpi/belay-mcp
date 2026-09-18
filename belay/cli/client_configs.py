@@ -196,8 +196,27 @@ def _is_belay_hook_entry(entry: object) -> bool:
     return False
 
 
+#: The Native Agent Gate (belay/hooks/gate.py, via
+#: belay/hooks/claude_code_adapter.py's `_SURFACE_BY_TOOL_PREFIX`) classifies
+#: and handles Bash (shell), Edit/Write/NotebookEdit (file) and `mcp__*`
+#: (native MCP calls) -- a Claude Code `matcher` of plain `"Bash"` only ever
+#: fires for the Bash tool (Claude Code matches `matcher` against the calling
+#: tool's exact name/regex), so every other documented surface ("native
+#: Edit/Write/NotebookEdit calls ... captured for rewind" and "native
+#: mcp__server__tool calls always pause unconditionally" per README/ADR 0021)
+#: was silently unreachable regardless of `--contracts`: the hook was never
+#: invoked for those tool names at all, dispatch never got as far as
+#: gate.py's own per-surface logic. Found live, wrapping the real official
+#: @modelcontextprotocol/server-filesystem server through a real
+#: `belay hooks install --contracts ...` and confirming Edit never reached
+#: the installed hook command, while a crafted PreToolUse payload for the
+#: identical event handed directly to it was gated correctly -- the gate's
+#: own logic was fine, only Claude Code's own dispatch never reached it.
+NATIVE_GATE_MATCHER = "Bash|Edit|Write|NotebookEdit|mcp__.*"
+
+
 def render_claude_hooks_settings(
-    existing: str, command: str, event: str = "PreToolUse", matcher: str = "Bash"
+    existing: str, command: str, event: str = "PreToolUse", matcher: str = NATIVE_GATE_MATCHER
 ) -> str:
     """Merge a belay-managed hook entry into settings.json's `hooks.<event>`
     array. Idempotent: an existing belay entry (recognized by

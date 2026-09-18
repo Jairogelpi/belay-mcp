@@ -17,6 +17,7 @@ tomlkit-based rendering fixes both.
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 
 import pytest
@@ -153,12 +154,18 @@ def test_atomic_write_leaves_original_intact_on_write_failure(tmp_path, monkeypa
 
 
 def test_render_claude_hooks_settings_empty_file() -> None:
-    from belay.cli.client_configs import render_claude_hooks_settings
+    from belay.cli.client_configs import NATIVE_GATE_MATCHER, render_claude_hooks_settings
 
     text = render_claude_hooks_settings("", "belay hooks run PreToolUse")
     doc = json.loads(text)
     entry = doc["hooks"]["PreToolUse"][0]
-    assert entry["matcher"] == "Bash"
+    # Regression: a "Bash"-only matcher never fires for Edit/Write/NotebookEdit
+    # or mcp__* -- Claude Code matches by tool name, so those surfaces were
+    # silently unreachable despite being documented as gated/captured.
+    assert entry["matcher"] == NATIVE_GATE_MATCHER
+    for tool in ("Bash", "Edit", "Write", "NotebookEdit", "mcp__github__list_issues"):
+        assert re.fullmatch(entry["matcher"], tool), f"{tool!r} must match the installed matcher"
+    assert not re.fullmatch(entry["matcher"], "Read"), "Read was never a documented gated surface"
     assert entry["hooks"][0]["command"] == "belay hooks run PreToolUse"
 
 

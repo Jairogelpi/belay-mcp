@@ -13,9 +13,11 @@ that no longer matches reality.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
+from belay.cli.client_configs import NATIVE_GATE_MATCHER
 from belay.cli.main import app
 from typer.testing import CliRunner
 
@@ -58,7 +60,14 @@ def test_install_creates_settings_with_pretooluse_and_posttooluse_hooks(tmp_path
     doc = json.loads(target.read_text(encoding="utf-8"))
     for hook_event in ("PreToolUse", "PostToolUse"):
         entry = doc["hooks"][hook_event][0]
-        assert entry["matcher"] == "Bash"
+        # Regression: "Bash" alone never matches Edit/Write/NotebookEdit or
+        # mcp__* in Claude Code's own tool-name matching -- those documented
+        # surfaces (README "Advanced setup", ADR 0021) were silently
+        # unreachable no matter what --contracts said, since dispatch never
+        # got as far as gate.py's per-surface logic.
+        assert entry["matcher"] == NATIVE_GATE_MATCHER
+        for tool in ("Bash", "Edit", "Write", "NotebookEdit", "mcp__fs__write_file"):
+            assert re.fullmatch(entry["matcher"], tool)
         command = entry["hooks"][0]["command"]
         assert "belay.cli.main hooks run" in command
         assert f"hooks run {hook_event}" in command
