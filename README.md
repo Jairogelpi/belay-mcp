@@ -400,7 +400,7 @@ re-running is idempotent:
 | Claude Desktop | OS-specific (autodetected) | JSON `mcpServers` |
 | Claude Code | `.mcp.json` (project root) | JSON `mcpServers` |
 | Cursor | `.cursor/mcp.json` (project root) | JSON `mcpServers` |
-| Codex CLI | `.codex/config.toml` (project root, default) or `~/.codex/config.toml` (`--scope user`) | TOML `[mcp_servers.<name>]` |
+| Codex CLI | `~/.codex/config.toml` always -- Codex has no project-scoped config (confirmed against a real Codex CLI install: `codex doctor` loads exactly one `config.toml`); `belay init --client codex` registers there regardless of `--scope` | TOML `[mcp_servers.<name>]` |
 | OpenCode | `opencode.json` (project root) | JSON `mcp.<name>` |
 
 `belay init` previews every file it would touch and asks one confirmation

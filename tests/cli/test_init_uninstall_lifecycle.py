@@ -487,6 +487,32 @@ def test_init_client_auto_errors_cleanly_when_nothing_detected(
     assert "detected no supported clients installed" in result.output
 
 
+def test_init_codex_always_uses_user_scope_regardless_of_scope_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: codex has no project-scoped config -- confirmed against a
+    real installed Codex CLI (v0.147.0, `codex doctor`): it loads exactly one
+    config.toml, ~/.codex/config.toml, and never reads a project-root
+    `.codex/config.toml` at all (`codex mcp list` doesn't show an entry
+    written there; a real `codex exec` agent reports the tool unavailable).
+    `belay init --client codex` (any --scope) must resolve to the real file,
+    not silently write one Codex never loads."""
+    fake_home = tmp_path / "fakehome"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
+    project_codex_config = tmp_path / ".codex" / "config.toml"
+    user_codex_config = fake_home / ".codex" / "config.toml"
+
+    result = runner.invoke(app, ["init", "--client", "codex", "--scope", "project", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "codex has no project-scoped config" in result.output
+    assert not project_codex_config.exists()
+    assert user_codex_config.is_file()
+    assert "belay" in user_codex_config.read_text(encoding="utf-8")
+
+
 def test_init_client_all_ignores_detection_unlike_auto(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

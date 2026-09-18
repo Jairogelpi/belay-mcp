@@ -254,11 +254,17 @@ def _client_config_path(client: str, scope: str = "project") -> Path:
     if client == "claude-desktop":
         return _claude_desktop_config_path()
     if client == "codex":
-        # Codex supports project-scoped config; default there (matches the
-        # project wrap.json being registered), --scope user for ~/.codex/.
-        if scope == "user":
-            return Path.home() / ".codex" / "config.toml"
-        return Path(".codex/config.toml").resolve()
+        # Codex CLI has no project-scoped config -- confirmed against a real
+        # installed Codex CLI (v0.147.0): `codex doctor` reports exactly one
+        # config.toml, ~/.codex/config.toml (or $CODEX_HOME/config.toml),
+        # and a belay-written .codex/config.toml at a project root is never
+        # read (`codex mcp list` doesn't show it; a real `codex exec` agent
+        # reports the tool "not available"). `--scope project` here used to
+        # silently write a file nothing loads. Always resolve to the real
+        # user-level file regardless of `scope` -- the caller prints a
+        # one-line notice when `scope == "project"` was actually requested,
+        # so this isn't a silent redirect.
+        return Path.home() / ".codex" / "config.toml"
     return Path(_CLIENT_CONFIG_PATHS[client]).resolve()
 
 
@@ -549,9 +555,9 @@ def init(
     scope: str = typer.Option(
         "project",
         "--scope",
-        help="For --client codex: 'project' (.codex/config.toml, default -- matches "
-        "the project's own wrap.json) or 'user' (~/.codex/config.toml). Ignored by "
-        "other clients (their scope is fixed by their own convention).",
+        help="Ignored by every client except codex, which has no project-scoped "
+        "config (confirmed against a real Codex CLI install -- see below): "
+        "codex always registers at ~/.codex/config.toml regardless of this flag.",
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show which files would change and how, write nothing."
@@ -649,6 +655,11 @@ def init(
     for c, target, before_text, _ in previews:
         exists = "update" if before_text is not None else "create"
         typer.echo(f"  {exists}: {target}  ({c})")
+    if scope == "project" and "codex" in clients:
+        typer.echo(
+            "note: codex has no project-scoped config -- registering at "
+            f"{Path.home() / '.codex' / 'config.toml'} (user scope) regardless of --scope"
+        )
 
     if dry_run:
         typer.echo("--dry-run: nothing written")
