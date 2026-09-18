@@ -411,6 +411,51 @@ async def test_compensated_when_post_state_differs_from_pre_action_snapshot() ->
     assert report.verified_result == "compensated"
 
 
+def _create_contract_with_capture_no_expect() -> Contract:
+    """A `verification` block with `tool`/`args` but NO `expect` -- exactly
+    the shape packs/filesystem/contracts.yaml's real `write_file`/`edit_file`
+    declare. Regression for the bug found by rewinding a real session against
+    the official @modelcontextprotocol/server-filesystem server: every such
+    contract reported `verification_failed` on every rewind, even when the
+    re-queried state was byte-identical to the pre-action snapshot, because
+    `_check_verification(None, result)` fell through to `result == None`."""
+    from belay.contracts.model import Capture
+
+    return Contract(
+        belay_contract="0.1",
+        tool="obj.create",
+        reversibility="reversible",
+        undo=Undo(tool="obj.delete", args={"id": "$args.id"}),
+        effects=[Effect(type="create", resource="obj.record", count="1")],
+        capture=Capture(tool="obj.get", args={"id": "$args.id"}, **{"as": "before"}),
+        verification={"tool": "obj.get", "args": {"id": "$args.id"}},
+    )
+
+
+async def test_verification_with_no_declared_expect_still_restores() -> None:
+    """@spec("10.2") regression -- a declared `verification` block with no
+    `expect` field must not be treated as "result must equal None". The
+    verification tool call already succeeded by the time `_check_verification`
+    runs; a missing `expect` asserts nothing further, and the separate
+    `restored` snapshot comparison (not this gate) is what should determine
+    the verdict."""
+    ledger = LedgerStore()
+    store = FakeStore()
+    session_id = "s_verify_no_expect"
+    saga = SagaExecutor(ledger=ledger)
+    create = _create_contract_with_capture_no_expect()
+    await saga.run_step(session_id, 1, "obj.create", {"id": "a"}, create, store.executor)
+
+    cs = _contract_set(create)
+    service = RewindService(ledger=ledger, contract_set=cs)
+    report = await service.rewind(session_id, store.executor, by="jairo")
+
+    assert report.outcomes[0].status != "verification_failed"
+    assert report.outcomes[0].result == "restored"
+    assert report.verified_result == "restored"
+    assert report.fully_rewound is True
+
+
 async def test_impossible_when_every_in_scope_step_is_irreversible() -> None:
     ledger = LedgerStore()
     store = FakeStore()

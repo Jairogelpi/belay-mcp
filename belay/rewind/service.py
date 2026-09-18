@@ -106,10 +106,31 @@ def _materialize(value: Any, scope: dict[str, Any]) -> Any:
 def _check_verification(expect: Any, result: Any) -> bool:
     """Interpret a contract's `verification.expect` against the tool's result.
 
-    # ponytail: only `"not_found"` and dict-subset-equality are understood;
-    # v0.1 has no example needing anything richer. Extend when a contract
-    # declares a verification shape this doesn't cover.
+    `expect` absent (a contract that declares a `verification` block --
+    tool + args -- with no `expect` field) means the contract makes no
+    explicit assertion about the re-query's shape: by the time this
+    function runs the verification tool call has already succeeded
+    without raising (the caller catches that separately), so there is
+    nothing further to fail here. This is NOT the same as asserting the
+    result must equal `None` -- a real result is never `None`, so that
+    reading made every such contract permanently unverifiable regardless
+    of whether the actual state was correctly restored (found via a real
+    rewind against the official @modelcontextprotocol/server-filesystem
+    server: packs/filesystem/contracts.yaml's `write_file`/`edit_file`
+    declare `verification` with no `expect`, and every rewind of either
+    reported `verification_failed` even when the file's content was
+    byte-identical to the pre-action snapshot). The caller's separate
+    `restored` check still compares this same result against the
+    captured pre-snapshot for the actual content-restoration verdict --
+    this function only gates on an explicitly declared expectation.
+
+    # ponytail: only `"not_found"` and dict-subset-equality are understood
+    # for an explicit `expect`; v0.1 has no example needing anything
+    # richer. Extend when a contract declares a verification shape this
+    # doesn't cover.
     """
+    if expect is None:
+        return True
     if expect == "not_found":
         if isinstance(result, dict):
             if "existed" in result:
