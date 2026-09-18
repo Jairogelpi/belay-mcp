@@ -23,6 +23,8 @@ once it reaches 1.0.
 
 ### Added
 
+- **Demo GIF:** `docs/assets/belay-demo.gif` closes the gap documented in the previous entry below and in [ADR 0009](docs/adr/0009-e9-demo-docs-polish.md) -- `vhs` still isn't available in the environment that built this, so it was rendered with [`agg`](https://github.com/asciinema/agg) instead, from a hand-built asciicast containing `python examples/demo.py --oops`'s actual captured stdout (command and output real; only keystroke/frame timing is synthetic). `examples/demo.tape` remains the canonical `vhs` regeneration path once the binary is available.
+
 - **E23 (Tasks 1-5) -- prerelease governance and recoverability:**
   `scripts/release_preflight.py` validates every input a `v0.2.0a1`-style
   tag needs before it can be cut -- tag format and PEP 440 `pyproject.toml`

@@ -246,24 +246,24 @@ step is the equivalent E7 actually built and tested — the agent retries with
 a different, narrower filter, which is a new plan the human approves
 instead of the original one.
 
-**Recording:** a self-contained VHS tape script (`examples/demo.tape`,
-fixed up in E23 — deterministic typing speed/timing, output path, no `cd`
-assumptions) is checked in for whoever has the `vhs` binary to render a
-GIF from:
+![Belay demo: bulk delete, human rejects the broad plan, agent retries narrower, a wrong cutoff gets approved by mistake, then rewind compensates every step back to a verified, fully-compensated session](docs/assets/belay-demo.gif)
+
+**Recording:** the GIF above is `python examples/demo.py --oops`'s actual
+stdout, unedited except for one Windows-console encoding artifact (a
+mis-decoded `·` in "compensation executed · verification passed"), replayed
+at fixed typing speed. `examples/demo.tape` (the checked-in VHS script) is
+the canonical way to regenerate it once `vhs` is available:
 
 ```bash
 vhs examples/demo.tape   # from the repository root -> docs/assets/belay-demo.gif
 ```
 
-`vhs` was not available in either the sandbox E9 was built in or the
-environment E23 was built in, so `docs/assets/belay-demo.gif` still does
-not exist and nothing is embedded here yet. This is an honest gap, not a
-placeholder GIF — the tape itself was re-verified in E23 by running the
-exact command it types (`python examples/demo.py --oops`) directly, which
-produced real `chain: OK` / `coherence: OK` / "session fully compensated"
-output; only the actual VHS render step could not run. See ADR 0009 and
-[ADR 0027](docs/adr/0027-e21-release-truth.md)'s release-truth precedent
-for why this stays stated plainly instead of silently dropped or faked.
+`vhs` still was not available when this GIF was generated, so it was
+rendered instead with [`agg`](https://github.com/asciinema/agg) (asciicast
+→ GIF, no `ffmpeg`/`ttyd` dependency) from a hand-built asciicast containing
+this exact captured output — the command and every line of output are real;
+only the keystroke/frame timing is synthetic. Re-run with `vhs` any time to
+get a byte-identical-in-content, differently-timed replacement.
 
 ## Advanced setup
 
