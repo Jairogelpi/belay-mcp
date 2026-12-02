@@ -1,11 +1,14 @@
 """`belay-conformance` console script (plan.md E8, spec §13).
 
-    belay-conformance run --target belay --level 3
+belay-conformance run --target belay --level 3
 """
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 import typer
@@ -19,6 +22,7 @@ app = typer.Typer(
 )
 
 _TESTS_DIR = Path(__file__).resolve().parent / "tests"
+_CRM_PILOT = _TESTS_DIR.parents[1] / "examples" / "crm-recovery-benchmark" / "compare.py"
 
 
 @app.command()
@@ -45,6 +49,34 @@ def run(
     report = ConformanceReport(target=target, level=level, exit_code=int(exit_code))
     typer.echo(report.render())
     raise typer.Exit(code=0 if report.passed else 1)
+
+
+@app.command()
+def crm_pilot(
+    out: Annotated[Path, typer.Option(help="Write the pilot report here.")] = Path(
+        "belay-crm-pilot.json"
+    ),
+    odoo_config: Annotated[
+        Path | None, typer.Option(help="Use a disposable Odoo lab instead of SQLite.")
+    ] = None,
+) -> None:
+    """Run the CRM recovery pilot with synthetic contacts and signed evidence checks."""
+    args = [
+        sys.executable,
+        str(_CRM_PILOT),
+        "--pilot",
+        "--strict-output",
+        "--runs",
+        "1",
+        "--out",
+        str(out),
+    ]
+    if odoo_config is not None:
+        args.extend(["--odoo-config", str(odoo_config)])
+    result = subprocess.run(args, check=False)
+    if result.returncode:
+        raise typer.Exit(code=result.returncode)
+    typer.echo(f"CRM pilot report written to {out}")
 
 
 @app.command()

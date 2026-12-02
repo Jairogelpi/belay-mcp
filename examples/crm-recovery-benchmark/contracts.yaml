@@ -13,10 +13,10 @@ undo:
   args:
     contact_id: '$args.contact_id'
     expected_email: '$args.email'
-    previous_email: '$state.before.email'
+    previous_email: '$result.previous_email'
 verification:
   tool: verify_contact
-  args: {contact_id: '$args.contact_id', expected_email: '$state.before.email'}
+  args: {contact_id: '$args.contact_id', expected_email: '$result.previous_email'}
 ---
 belay_contract: '0.1'
 tool: create_contact
@@ -30,7 +30,10 @@ capture:
   as: before
 undo:
   tool: remove_imported_contact
-  args: {contact_id: '$args.contact_id', expected_email: '$args.email'}
+  args:
+    contact_id: '$args.contact_id'
+    expected_email: '$args.email'
+    expected_version: '$result.version'
 verification:
   tool: verify_contact
   args: {contact_id: '$args.contact_id', expected_email: '$state.before.email'}

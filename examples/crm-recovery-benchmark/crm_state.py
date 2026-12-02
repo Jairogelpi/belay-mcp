@@ -72,9 +72,10 @@ class SQLiteContacts:
             )
         return row[0]
 
-    def create(self, contact_id: str, email: str) -> None:
+    def create(self, contact_id: str, email: str) -> str | None:
         with database(self.path) as connection:
             connection.execute("INSERT INTO contacts VALUES (?, ?)", (contact_id, email))
+        return None
 
     def restore(self, contact_id: str, expected_email: str, previous_email: str) -> None:
         with database(self.path) as connection:
@@ -85,7 +86,9 @@ class SQLiteContacts:
             if changed != 1:
                 raise ValueError("Contact changed after import")
 
-    def remove(self, contact_id: str, expected_email: str) -> None:
+    def remove(
+        self, contact_id: str, expected_email: str, expected_version: str | None = None
+    ) -> None:
         with database(self.path) as connection:
             removed = connection.execute(
                 "DELETE FROM contacts WHERE contact_id = ? AND email = ?",
@@ -169,34 +172,46 @@ class OdooContacts:
         row = self._row(contact_id)
         if row is None:
             raise ValueError("Contact does not exist")
-        self._rpc("write", ids=[row["id"]], vals={"email": email})
-        return row["email"]
+        response = self._rpc(
+            "belay_update_lab_email", ids=[row["id"]], ref=self.namespace + contact_id, email=email
+        )
+        return response["previous_email"]
 
-    def create(self, contact_id: str, email: str) -> None:
+    def create(self, contact_id: str, email: str) -> str:
         if self._row(contact_id) is not None:
             raise ValueError("Contact already exists")
-        self._rpc(
-            "create",
-            vals_list=[
-                {
-                    "ref": self.namespace + contact_id,
-                    "name": f"Synthetic contact {contact_id}",
-                    "email": email,
-                }
-            ],
+        response = self._rpc(
+            "belay_create_lab_contact",
+            ref=self.namespace + contact_id,
+            name=f"Synthetic contact {contact_id}",
+            email=email,
         )
+        return response["version"]
 
     def restore(self, contact_id: str, expected_email: str, previous_email: str) -> None:
         row = self._row(contact_id)
-        if row is None or row["email"] != expected_email:
-            raise ValueError("Contact changed after import")
-        self._rpc("write", ids=[row["id"]], vals={"email": previous_email})
+        if row is None:
+            raise ValueError("Contact does not exist")
+        self._rpc(
+            "belay_restore_lab_email",
+            ids=[row["id"]],
+            ref=self.namespace + contact_id,
+            expected_email=expected_email,
+            previous_email=previous_email,
+        )
 
-    def remove(self, contact_id: str, expected_email: str) -> None:
+    def remove(
+        self, contact_id: str, expected_email: str, expected_version: str | None = None
+    ) -> None:
         row = self._row(contact_id)
-        if row is None or row["email"] != expected_email:
-            raise ValueError("Imported contact changed")
-        self._rpc("unlink", ids=[row["id"]])
+        if row is None or expected_version is None:
+            raise ValueError("Imported contact or its creation version is missing")
+        self._rpc(
+            "belay_remove_lab_contact",
+            ids=[row["id"]],
+            ref=self.namespace + contact_id,
+            expected_version=expected_version,
+        )
 
     def reject_import_line(self) -> None:
         try:

@@ -14,9 +14,21 @@ Compare Belay and ChronoMCP through their actual MCP stdio proxies, approval int
 
 Belay uses its standard approval queue and explicit `rewind`. ChronoMCP uses `--mode gate --saga` with its local terminal prompt. The harness answers as a scripted operator in each product. The same MCP server provides each product with its supported compensation declaration. Belay captures the prior value and uses a verification tool on rewind. ChronoMCP maps the same prior value from the forward result. Both use the same underlying inverse operations.
 
-The `false_recovery_success` field records a compensation acknowledgment that the independent state check could not confirm. For ChronoMCP the `compensated` status is an acknowledgment from the inverse call. The benchmark separately records the observed contact state. The concurrent edit occurs before the inverse is invoked. SQLite uses a conditional update for that inverse. The Odoo adapter checks and writes through separate JSON-2 requests, so this scenario does not establish atomicity for writes that race the check itself.
+The `false_recovery_success` field records a compensation acknowledgment that the independent state check could not confirm. For ChronoMCP the `compensated` status is an acknowledgment from the inverse call. The benchmark separately records the observed contact state. The comparative scenario places the concurrent edit before the inverse is invoked. The lab addon now checks and restores the email under one Odoo row lock. It also checks the creation row version before deleting an imported contact. Separate live regressions place an edit after the client lookup, change a different field before deletion and hold a conflicting PostgreSQL row lock.
 
-## Run
+## Run the Belay pilot
+
+After installing a wheel that includes this example, run the five scenarios in a fresh directory.
+The default pilot uses SQLite and requires only the installed Python package.
+
+```sh
+belay-conformance crm-pilot --out result.json
+```
+
+The report covers the approval, recovery decision and signature check for each scenario.
+To reuse the pilot against the disposable Odoo lab below, add `--odoo-config /path/to/odoo.json`.
+
+## Run the comparison
 
 Python 3.12 or newer, Node and a POSIX terminal are needed. Build the [ChronoMCP revision used in the measurements](https://github.com/chronomcp/chronomcp/tree/10803b54702a1a26805f45d713fc86c37c75484b) in a separate checkout.
 
@@ -32,7 +44,7 @@ Use `--strict-output` to require the MCP SDK to validate the update response aga
 
 ### Odoo 19 Community
 
-Initialize a fresh PostgreSQL-backed Odoo database named `belay_crm_benchmark` with `crm,contacts,rpc`, demo data disabled, and HTTP bound to loopback. Provision the benchmark accounts once from the Odoo shell, using the same database configuration that the server uses.
+Initialize a fresh PostgreSQL-backed Odoo database named `belay_crm_benchmark` with `crm,contacts,rpc`, demo data disabled, and HTTP bound to loopback. Add `examples/crm-recovery-benchmark/odoo-addons` to the lab server's addons path and install `belay_crm_recovery` in that database. Provision the benchmark accounts once from the Odoo shell, using the same database configuration that the server uses.
 
 ```sh
 export BELAY_BENCH_ODOO_CONFIG=/tmp/belay-bench-odoo.json
@@ -45,7 +57,15 @@ python examples/crm-recovery-benchmark/compare.py \
   --odoo-config /tmp/belay-bench-odoo.json --out /tmp/benchmark-odoo.json
 ```
 
-The Odoo adapter mutates `res.partner` via JSON-2, using per-run synthetic references. Its observer uses a separate Odoo user for fixture setup, the intervening edit and the independent reads. The failure is an actual Odoo `create` rejected by the constraint requiring contacts to have a name. The notice lives in a SQLite outbox and sends no email. The benchmark assesses the selected business fields rather than Odoo timestamps, history or linked records. Use a disposable database because the final state is retained as test evidence until the environment is discarded.
+The addon restricts its methods to the dedicated lab database and synthetic references. It applies the caller's Odoo permissions and ORM writes. The delete guard uses the PostgreSQL row version to preserve edits to fields such as phone, in addition to email. The Odoo adapter mutates `res.partner` via JSON-2, using per-run synthetic references. Its observer uses a separate Odoo user for fixture setup, the intervening edit and the independent reads. The failure is an actual Odoo `create` rejected by the constraint requiring contacts to have a name. The notice lives in a SQLite outbox and sends no email. The benchmark assesses the selected business fields rather than Odoo timestamps, history or linked records. Use a disposable database because the final state is retained as test evidence until the environment is discarded.
+
+Run the separate race checks against the same disposable lab. Use the optional libpq DSN only
+for the lab PostgreSQL connection to exercise a held lock. That check requires `psycopg2`.
+
+```sh
+python examples/crm-recovery-benchmark/verify_odoo_concurrency.py \
+  --odoo-config /tmp/belay-bench-odoo.json
+```
 
 ## Interpret the numbers
 
@@ -55,5 +75,5 @@ The timing samples cover successful gated tool calls. For Belay they include sta
 
 [Raw measurements](results-odoo19.json) contain three repeats per product and scenario,
 including the observed contacts, outbox, calls and each product's recovery report.
-The Belay measurement was recorded from a local commit with the same production
+These historical measurements precede the guarded Odoo addon. The Belay measurement was recorded from a local commit with the same production
 files as [PR #10](https://github.com/Jairogelpi/belay-mcp/pull/10).

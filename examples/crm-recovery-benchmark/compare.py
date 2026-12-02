@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -369,9 +370,13 @@ def timing_stats(rows: list[dict]) -> dict:
 
 
 async def compare(args: argparse.Namespace) -> None:
-    chrono = ["node", str(args.chronomcp / "packages/proxy/dist/cli.js")]
-    if not Path(chrono[1]).is_file():
-        raise ValueError(f"Build ChronoMCP before running the benchmark: {chrono[1]}")
+    chrono = []
+    products = ("belay",)
+    if args.chronomcp is not None:
+        chrono = ["node", str(args.chronomcp / "packages/proxy/dist/cli.js")]
+        if not Path(chrono[1]).is_file():
+            raise ValueError(f"Build ChronoMCP before running the benchmark: {chrono[1]}")
+        products += ("chronomcp",)
     odoo_config = (
         json.loads(args.odoo_config.read_text(encoding="utf-8"))
         if args.odoo_config is not None
@@ -381,7 +386,7 @@ async def compare(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="belay-crm-benchmark-") as temp:
         for repeat in range(1, args.runs + 1):
             for case in CASES:
-                for product in ("belay", "chronomcp"):
+                for product in products:
                     print(f"Run {repeat}: {product}/{case}", file=sys.stderr, flush=True)
                     row = await run_case(
                         Path(temp) / f"{repeat}-{product}-{case}",
@@ -394,15 +399,16 @@ async def compare(args: argparse.Namespace) -> None:
                     rows.append({"run": repeat, **row})
     summary = {
         product: timing_stats([row for row in rows if row["product"] == product])
-        for product in ("belay", "chronomcp")
+        for product in products
     }
     result = {
-        "belay_commit": revision(BELAY_REPO),
-        "chronomcp_commit": revision(args.chronomcp),
+        "belay_commit": revision(BELAY_REPO) if (BELAY_REPO / ".git").exists() else None,
+        "belay_version": version("belay-mcp"),
+        "chronomcp_commit": revision(args.chronomcp) if chrono else None,
         "environment": {
             "platform": platform.platform(),
             "python": platform.python_version(),
-            "node": command(["node", "--version"], HERE).stdout.strip(),
+            "node": command(["node", "--version"], HERE).stdout.strip() if chrono else None,
         },
         "runs_per_case": args.runs,
         "strict_output": args.strict_output,
@@ -420,7 +426,9 @@ async def compare(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--chronomcp", type=Path, required=True, help="Built ChronoMCP checkout")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--chronomcp", type=Path, help="Built ChronoMCP checkout")
+    mode.add_argument("--pilot", action="store_true", help="Run the Belay-only pilot")
     parser.add_argument("--out", type=Path, required=True, help="JSON output file")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--strict-output", action="store_true", help="Use a strict update output")
@@ -428,5 +436,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    args.chronomcp = args.chronomcp.resolve()
+    if args.chronomcp is not None:
+        args.chronomcp = args.chronomcp.resolve()
     anyio.run(compare, args)
