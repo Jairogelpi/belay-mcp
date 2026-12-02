@@ -32,6 +32,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from mcp.types import CallToolResult
+
 from belay.contracts.expressions import Scope, evaluate, parse
 from belay.contracts.model import Contract, ContractSet
 from belay.errors import BelayError
@@ -91,6 +93,14 @@ def _as_dict(value: Any) -> dict[str, Any]:
         dumped = value.model_dump(mode="json")
         return dumped if isinstance(dumped, dict) else {"value": dumped}
     return {"value": value}
+
+
+class UpstreamToolError(Exception):
+    """An MCP error result that must be returned to the calling client."""
+
+    def __init__(self, result: CallToolResult) -> None:
+        super().__init__("upstream tool returned an MCP error")
+        self.result = result
 
 
 @dataclass(frozen=True)
@@ -209,19 +219,32 @@ class SagaExecutor:
                 step_seq=step_seq,
                 set_hash=set_hash,
             )
+            result: Any
             if idempotency_key is not None:
                 record = self.idempotency.begin(idempotency_key, session_id, step_seq)
                 if record.status == "done":
                     result = record.result
+                elif record.status == "mcp_error":
+                    result = CallToolResult.model_validate(record.result)
                 else:
                     result = await executor(tool, args)
-                    self.idempotency.complete(idempotency_key, _as_dict(result))
+                    if isinstance(result, CallToolResult) and result.isError:
+                        self.idempotency.complete(
+                            idempotency_key, result.model_dump(mode="json"), mcp_error=True
+                        )
+                    else:
+                        self.idempotency.complete(idempotency_key, _as_dict(result))
             else:
                 result = await executor(tool, args)
             _fire(on_stage, "calling")
 
             # 4. result_recorded
             scope["result"] = _as_dict(result)
+            upstream_error = (
+                result if isinstance(result, CallToolResult) and result.isError else None
+            )
+            if upstream_error is not None:
+                scope["result"] = {**scope["result"], "isError": True}
             self.ledger.append(
                 session_id,
                 "result_recorded",
@@ -230,6 +253,8 @@ class SagaExecutor:
                 set_hash=set_hash,
             )
             _fire(on_stage, "result_recorded")
+            if upstream_error is not None:
+                raise UpstreamToolError(upstream_error)
 
             # 5. compensation_registered -- materialize now, never re-evaluate later.
             compensation = self._materialize_compensation(contract, scope, read_only=read_only)

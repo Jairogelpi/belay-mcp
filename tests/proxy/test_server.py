@@ -162,3 +162,115 @@ async def test_call_tool_without_contract_or_hint_is_refused_as_mcp_error() -> N
         assert "contract_missing" in result.content[0].text  # type: ignore[union-attr]
         assert upstream.calls == []
 
+
+async def test_strict_output_schema_accepts_pending_and_preserves_upstream_result() -> None:
+    """@spec("7.3") — an MCP client validating output can read a pending approval."""
+    from belay.contracts.model import Contract, Effect
+
+    class StrictOutputUpstream(FakeUpstream):
+        async def list_tools(self) -> list[Tool]:
+            return [
+                self._tools["fs.write_file"].model_copy(
+                    update={
+                        "outputSchema": {
+                            "type": "object",
+                            "required": ["written"],
+                            "properties": {"written": {"$ref": "#/$defs/count"}},
+                            "additionalProperties": False,
+                            "$defs": {"count": {"type": "integer"}},
+                        }
+                    }
+                )
+            ]
+
+        async def call_tool(self, tool: str, args: dict[str, Any]) -> CallToolResult:
+            self.calls.append((tool, args))
+            return CallToolResult(content=[], structuredContent={"written": 1})
+
+    upstream = StrictOutputUpstream()
+    contract = Contract(
+        belay_contract="0.1",
+        tool="fs.write_file",
+        reversibility="irreversible",
+        effects=[Effect(type="update", resource="fs.file", count="1")],
+    )
+    with LedgerStore() as ledger:
+        proxy = BelayProxyServer(
+            upstream,  # type: ignore[arg-type]
+            ContractSet(contracts={contract.tool: contract}, set_hash="sha256:strict"),
+            ledger,
+            "s_test",
+        )
+        proxy.lifecycle.start_session("agent")
+        async with create_connected_server_and_client_session(proxy.mcp_server) as client:
+            await client.list_tools()
+            pending = await client.call_tool(contract.tool, {})
+            assert pending.structuredContent is not None
+            assert pending.structuredContent["status"] == "pending_approval"
+            assert upstream.calls == []
+
+            assert proxy.lifecycle.approval_stage is not None
+            proxy.lifecycle.approval_stage.queue.approve(
+                pending.structuredContent["approval_id"], approved_by="operator"
+            )
+            approved = await client.call_tool(contract.tool, {})
+            assert approved.structuredContent == {"written": 1}
+            assert upstream.calls == [(contract.tool, {})]
+
+
+
+@pytest.mark.parametrize("with_idempotency", [False, True])
+async def test_upstream_mcp_error_stays_an_error_and_is_not_committed(
+    with_idempotency: bool,
+) -> None:
+    """@spec("8.1") — an explicit tool error is recorded as a failed saga step."""
+    from belay.contracts.model import Contract, Effect
+    from belay.policy.model import PolicyDoc, ToolRule
+    from belay.rewind.service import RewindService
+
+    tool_error = CallToolResult(
+        content=[TextContent(type="text", text="Validation failed")],
+        structuredContent={"kind": "validation"},
+        isError=True,
+    )
+
+    class RejectingUpstream(FakeUpstream):
+        async def call_tool(self, tool: str, args: dict[str, Any]) -> CallToolResult:
+            self.calls.append((tool, args))
+            return tool_error
+
+    upstream = RejectingUpstream()
+    contract = Contract(
+        belay_contract="0.1",
+        tool="fs.write_file",
+        reversibility="irreversible",
+        idempotency_key="$args.request_id" if with_idempotency else None,
+        effects=[Effect(type="update", resource="fs.file", count="1")],
+    )
+    policy = PolicyDoc(tools=[ToolRule(match=contract.tool, verdict="allow")])
+    with LedgerStore() as ledger:
+        proxy = BelayProxyServer(
+            upstream,  # type: ignore[arg-type]
+            ContractSet(contracts={contract.tool: contract}, set_hash="sha256:error"),
+            ledger,
+            "s_test",
+            policy=policy,
+        )
+        proxy.lifecycle.start_session("agent")
+
+        async with create_connected_server_and_client_session(proxy.mcp_server) as client:
+            for _ in range(2 if with_idempotency else 1):
+                result = await client.call_tool(contract.tool, {"request_id": "row-1"})
+                assert result.isError
+                assert result.content == tool_error.content
+                assert result.structuredContent == tool_error.structuredContent
+
+        events = ledger.read("s_test")
+        assert upstream.calls == [(contract.tool, {"request_id": "row-1"})]
+        assert all(e.type not in {"step_committed", "compensation_registered"} for e in events)
+        assert any(e.type == "step_failed" for e in events)
+        assert all(
+            e.payload["result"]["isError"] for e in events if e.type == "result_recorded"
+        )
+        assert RewindService(ledger=ledger).build_plan("s_test").steps == []
+

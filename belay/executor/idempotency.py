@@ -2,7 +2,7 @@
 
 A step whose contract declares `idempotency_key` gets a row here the moment
 `calling` starts (`status="calling"`) and the row is completed with the
-upstream result once `result_recorded` happens (`status="done"`). This is
+upstream result (`status="done"` or `"mcp_error"`). This is
 exactly the window spec §8.1 describes as crash-prone ("a crash between 3
 and 4"), and it's what `belay/executor/recovery.py` reconciles against on
 restart.
@@ -26,7 +26,7 @@ class IdempotencyRecord:
     key: str
     session_id: str
     step_seq: int
-    status: str  # "calling" | "done"
+    status: str  # "calling" | "done" | "mcp_error"
     result: dict[str, Any] | None
 
 
@@ -88,11 +88,11 @@ class IdempotencyStore:
             db.commit()
             return _row_to_record(row)
 
-    def complete(self, key: str, result: dict[str, Any]) -> None:
+    def complete(self, key: str, result: dict[str, Any], *, mcp_error: bool = False) -> None:
         with DBSession(self._engine) as db:
             row = db.get(IdempotencyRow, key)
             if row is None:  # pragma: no cover - defensive, begin() always precedes complete()
                 return
-            row.status = "done"
+            row.status = "mcp_error" if mcp_error else "done"
             row.result = result
             db.commit()
