@@ -19,7 +19,7 @@ function main() {
 
   const result = spawnSync(
     python,
-    ["-m", "pip", "install", "--quiet", "--upgrade", `belay-mcp==${VERSION}`],
+    ["-P", "-m", "pip", "install", "--quiet", "--upgrade", `belay-mcp==${VERSION}`],
     { stdio: "inherit" }
   );
 

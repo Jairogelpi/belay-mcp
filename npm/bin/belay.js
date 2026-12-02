@@ -2,7 +2,6 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
-const path = require("node:path");
 const { findPython } = require("../scripts/find-python.js");
 
 const python = findPython();
@@ -14,17 +13,11 @@ if (!python) {
   process.exit(1);
 }
 
-// Prefer the real `belay` console-script if pip put it on PATH (faster
-// startup, exact entry point) -- fall back to `python -m belay.cli.main`
-// otherwise (works even if pip's script dir isn't on PATH).
-const direct = spawnSync("belay", process.argv.slice(2), { stdio: "inherit" });
-if (direct.error === undefined || direct.error.code !== "ENOENT") {
-  process.exit(direct.status === null ? 1 : direct.status);
-}
-
+// Use the interpreter selected by postinstall. The npm bin itself can
+// appear on PATH as "belay", so resolving it by name can recurse.
 const result = spawnSync(
   python,
-  ["-m", "belay.cli.main", ...process.argv.slice(2)],
+  ["-P", "-m", "belay.cli.main", ...process.argv.slice(2)],
   { stdio: "inherit" }
 );
 
