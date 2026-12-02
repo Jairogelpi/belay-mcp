@@ -74,8 +74,9 @@ def keygen(
 ) -> None:
     """Generate an Ed25519 signing key for `verify-export` (spec/plan-v2 E13).
 
-    The private key is written to `path`; a companion `<path>.pub` file
-    holds the public key as hex text, for `verify-evidence --pubkey`.
+    The private key is written to `path` with owner-only permissions on
+    POSIX. A companion `<path>.pub` file holds the public key as hex text
+    for `verify-evidence --pubkey`.
     """
     from belay.ledger.signing import SigningKey
 

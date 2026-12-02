@@ -13,6 +13,8 @@ second way, and never changes the unsigned `belay verify` path.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,13 +56,20 @@ class SigningKey:
         return cls(private_key)
 
     def save(self, path: str | Path) -> None:
-        """Write the private key to `path` as unencrypted PKCS8 PEM."""
+        """Atomically write unencrypted PKCS8 PEM with owner-only POSIX access."""
         pem = self._private_key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        Path(path).write_bytes(pem)
+        target = Path(path)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".belay-key-")
+        try:
+            with os.fdopen(fd, "wb") as key_file:
+                key_file.write(pem)
+            os.replace(tmp_name, target)
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
 
     def public_bytes(self) -> bytes:
         return self._private_key.public_key().public_bytes(
