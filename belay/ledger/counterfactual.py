@@ -195,7 +195,7 @@ def run_counterfactual(
     *,
     upstream_replay: UpstreamReplay | None = None,
 ) -> CounterfactualReport:
-    """Fork `events` at `at_step_seq`, substituting `override` for the real verdict.
+    """Fork `events` at `at_step_seq`, applying the requested verdict or arguments.
 
     `events` is a plain, already-read list (spec §9.1, via `LedgerStore.read`)
     -- this function never touches a `LedgerStore` itself and performs no I/O.
@@ -225,7 +225,8 @@ def run_counterfactual(
 
     override_verdict = branch.override.get("verdict", real_verdict)
     override_args = branch.override.get("args", real_args)
-    is_noop = override_verdict == real_verdict and override_args == real_args
+    args_changed = override_args != real_args
+    is_noop = override_verdict == real_verdict and not args_changed
 
     step_seqs = sorted({ev.step_seq for ev in branch.events if ev.step_seq is not None})
     steps: list[CounterfactualStep] = []
@@ -250,14 +251,16 @@ def run_counterfactual(
             steps.append(CounterfactualStep(step_seq, tool, "unknown"))
             continue
 
-        args = dict(plan_ev.payload.get("args") or {})
+        replaces_args = step_seq == at_step_seq and args_changed
+        args = dict((override_args if replaces_args else plan_ev.payload.get("args")) or {})
         replay_result = upstream_replay(tool, args) if upstream_replay is not None else None
         if replay_result is not None:
             basis, detail = replay_result
             steps.append(CounterfactualStep(step_seq, tool, "diverged", basis=basis, detail=detail))
             continue
 
-        safe = _safe_basis(plan_ev)
+        # A recorded estimate is specific to the arguments of its plan.
+        safe = None if replaces_args else _safe_basis(plan_ev)
         if safe is None:
             steps.append(CounterfactualStep(step_seq, tool, "unknown"))
             continue
