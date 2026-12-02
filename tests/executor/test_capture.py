@@ -7,6 +7,7 @@ from belay.contracts.model import Capture, Contract, ContractSet, Effect, Undo
 from belay.errors import BelayError
 from belay.executor.saga import SagaExecutor
 from belay.ledger.store import LedgerStore
+from belay.ledger.verify import verify_coherence
 
 pytestmark = pytest.mark.anyio
 
@@ -68,3 +69,16 @@ async def test_non_read_only_capture_contract_is_rejected() -> None:
             "s1", 1, "crm.update", {"id": "1"}, _reversible_with_capture(), _executor
         )
     assert excinfo.value.code == "contract_invalid"
+
+
+async def test_journal_declares_required_capture_for_offline_verification() -> None:
+    """@spec("9.2") — the ledger carries the capture requirement from the contract."""
+    with LedgerStore() as ledger:
+        saga = SagaExecutor(ledger=ledger)
+        contract = _reversible_with_capture()
+        await saga.run_step("s1", 1, contract.tool, {"id": "1"}, contract, _executor)
+        events = ledger.read("s1")
+
+    journaled = next(event for event in events if event.type == "step_journaled")
+    assert journaled.payload["capture_required"] is True
+    assert verify_coherence(events).ok
