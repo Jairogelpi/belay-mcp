@@ -2,9 +2,9 @@
 mutation, an injected partial failure, compensation, and verification
 against a disposable real service -- not mocked.
 
-Runs the real, officially-published `@modelcontextprotocol/server-filesystem`
-MCP server as a stdio subprocess (`npx -y @modelcontextprotocol/server-
-filesystem <sandbox>`), loads `packs/filesystem/contracts.yaml` through the
+Runs the same pinned `@modelcontextprotocol/server-filesystem` release
+used by `belay connect` as a stdio subprocess, loads
+`packs/filesystem/contracts.yaml` through the
 same `belay/contracts/loader.py` a real `belay wrap`/`belay run` session
 uses, and drives it through the real `SagaExecutor` -- the same pattern
 `tests/executor/test_crm_mock_acceptance.py` established for the CRM mock,
@@ -15,14 +15,19 @@ Requires `npx` on PATH (Node.js) -- skips cleanly if unavailable rather
 than failing, matching this project's own established pattern of not
 letting an environment gap masquerade as a code bug (compare
 tests/hooks/test_live_conformance.py's PINNED_CLAUDE_VERSION skip).
+
+Set `BELAY_CHECK_FILESYSTEM_LATEST=1` to also compare the pack's tool list
+against the registry's latest release.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 import pytest
+from belay.bundled_packs import filesystem_pack
 from belay.contracts.loader import load_contract_set
 from belay.executor.saga import SagaExecutor, SagaStep
 from belay.ledger.store import LedgerStore
@@ -45,7 +50,18 @@ def _require_npx() -> None:
 
 
 def _connect(sandbox: Path):
-    return connect_stdio("npx", ["-y", "@modelcontextprotocol/server-filesystem", str(sandbox)])
+    command, *args = filesystem_pack().upstream_launch_argv(sandbox)
+    return connect_stdio(command, args)
+
+
+def test_integration_uses_the_same_filesystem_version_as_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        f"{__name__}.connect_stdio", lambda command, args: (command, *args)
+    )
+
+    assert _connect(tmp_path) == filesystem_pack().upstream_launch_argv(tmp_path)
 
 
 @pytest.mark.slow
@@ -150,8 +166,22 @@ async def test_write_file_on_a_brand_new_file_is_not_reversible_but_still_succee
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize(
+    "check_latest",
+    [
+        pytest.param(False, id="shipped-version"),
+        pytest.param(
+            True,
+            id="latest-release",
+            marks=pytest.mark.skipif(
+                os.environ.get("BELAY_CHECK_FILESYSTEM_LATEST") != "1",
+                reason="set BELAY_CHECK_FILESYSTEM_LATEST=1 to check upstream drift",
+            ),
+        ),
+    ],
+)
 async def test_pack_contracts_load_cleanly_and_cover_every_real_upstream_tool(
-    tmp_path: Path,
+    tmp_path: Path, check_latest: bool
 ) -> None:
     """Regression against silent drift: every tool the real server actually
     advertises must have a contract in this pack, and vice versa -- not
@@ -159,7 +189,13 @@ async def test_pack_contracts_load_cleanly_and_cover_every_real_upstream_tool(
     _require_npx()
     contract_set = load_contract_set([str(CONTRACTS_PATH)])
 
-    async with _connect(tmp_path) as up:
+    if check_latest:
+        identity = filesystem_pack().upstream_identity
+        connection = connect_stdio("npx", ["-y", f"{identity}@latest", str(tmp_path)])
+    else:
+        connection = _connect(tmp_path)
+
+    async with connection as up:
         tools = await up.list_tools()
 
     real_tool_names = {t.name for t in tools}
