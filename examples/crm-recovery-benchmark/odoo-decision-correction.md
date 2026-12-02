@@ -1,10 +1,12 @@
 # Correct a customer decision in Odoo 19
 
-The lab creates an opportunity and uses Odoo's native New Quotation action to
-create a related draft. The correction discovers quotations through
-`sale.order.opportunity_id`. It checks the origin set by the native action.
-A linked order with a different origin requires review. An independent
-quotation for the same customer is outside the correction.
+The lab creates an opportunity and uses Odoo's native New Quotation action
+to create a related draft. Each Belay creation action records its actual
+Odoo IDs and authenticated account in a receipt in the same transaction.
+The quotation receipt references the original decision receipt. A correction
+compares these receipts with `sale.order.opportunity_id` as it exists now.
+A linked order without a receipt requires review even if its origin field
+matches. A recorded quotation that has been detached also blocks the plan.
 
 The preview shows the current and proposed customer, addresses, pricelist,
 fiscal position, taxes, and totals. Odoo calculates the proposed figures using
@@ -30,11 +32,27 @@ odoo-bin -d belay_crm_benchmark \
   --stop-after-init --http-interface=127.0.0.1 --http-port=18071
 ```
 
-The tests include separate JSON-2 requests to preview, apply and read back
-the quotation through the salesperson's ordinary Odoo permissions.
-Reapplying requires a current plan. The digest
-identifies that plan. It does not authenticate a separate human approver.
-The demonstration uses native links and the quotation's origin field. That
-field is not a trusted causal ledger. The addon is scoped to the lab and
-contains no support for external messages, accounting corrections or Odoo
-installations with custom side effects.
+Use `-u belay_decision_correction` instead of `-i` on an existing lab.
+The tests cover the following workflow with separately authenticated JSON-2
+accounts.
+
+| Account | API action |
+| --- | --- |
+| Salesperson or integration acting as that account | `crm.lead.belay_open_customer_decision` creates the opportunity and its receipt. |
+| Same requester | `crm.lead.belay_create_decision_quotation` creates the related quote and its receipt. |
+| Same requester | `crm.lead.belay_preview_customer_correction` calculates the proposal. `crm.lead.belay_request_customer_correction` stores the matching preview and returns its request ID. |
+| Another user in the same company with the **Belay Correction Reviewer** group | Read the saved plan on `belay.crm.correction.request`, then call `belay_review` with that digest and an approval or rejection. |
+| Same requester | `belay.crm.correction.request.belay_execute` validates the approved plan against current Odoo data, writes the correction and verifies the result. A repeated request returns the recorded result. |
+
+Odoo access rules scope the records by company. Ordinary ORM calls cannot
+create or edit receipts or set approval state. A requester with the reviewer
+group still cannot review their own request. The workflow retains receipts
+and review records on the disposable database. Approval establishes that a
+different authorized account accepted a specific preview. It does not
+establish that a person controls that account or protect against an Odoo
+server or database administrator.
+
+The addon records only actions issued through its creation endpoints. It
+does not reconstruct provenance for earlier actions and covers the isolated
+CRM and draft quotation fixture. Production side effects and deployment
+remain outside this lab.
