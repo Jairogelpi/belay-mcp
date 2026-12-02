@@ -12,7 +12,13 @@ const CANDIDATES = process.platform === "win32"
 function findPython() {
   for (const candidate of CANDIDATES) {
     const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
-    if (probe.status === 0) {
+    const output = probe.stdout?.trim() || probe.stderr?.trim() || "";
+    const version = /^Python (\d+)\.(\d+)\b/.exec(output);
+    if (probe.status !== 0 || !version) {
+      continue;
+    }
+    const [, major, minor] = version.map(Number);
+    if (major > 3 || (major === 3 && minor >= 12)) {
       return candidate;
     }
   }
