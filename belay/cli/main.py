@@ -18,7 +18,10 @@ from belay.errors import BelayError
 
 if TYPE_CHECKING:
     from belay.approvals.queue import ApprovalQueue
+    from belay.contracts.model import ContractSet
+    from belay.ledger.model import Event
     from belay.ledger.store import LedgerStore
+    from belay.proxy.config import WrapConfig
 
 app = typer.Typer(
     name="belay",
@@ -34,6 +37,21 @@ def callback() -> None:
     Subcommands (wrap, run, plan, approvals, rewind) land in later
     entregas; `verify` lands in E2 alongside the ledger.
     """
+
+
+def _check_gateway_session(
+    config: WrapConfig, contract_set: ContractSet, events: list[Event]
+) -> None:
+    started = next((event for event in events if event.type == "session_started"), None)
+    recorded_routing = started.payload.get("routing_hash") if started is not None else None
+    routing = config.routing_hash()
+    if routing is None and recorded_routing is None:
+        return
+    if started is None or routing != recorded_routing or contract_set.set_hash != started.set_hash:
+        typer.echo(
+            "error: upstream routing or contracts differ from the recorded session", err=True
+        )
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -547,7 +565,7 @@ def init(
         "belay.wrap.json",
         "--config",
         "-c",
-        help="Wrap config path written by `belay wrap` (must already exist).",
+        help="Single-server or named-upstream wrap config (must already exist).",
     ),
     name: str = typer.Option(
         "belay", "--name", help="MCP server name the client will list Belay under."
@@ -2082,13 +2100,12 @@ def explore(
 
     rewind_service = None
     if config:
-        from belay.contracts.loader import load_contract_set
         from belay.policy.model import default_policy
         from belay.proxy.config import WrapConfig
         from belay.rewind.service import RewindService
 
         wrap_config = WrapConfig.load(config)
-        contract_set = load_contract_set(wrap_config.contracts)
+        contract_set = wrap_config.load_contracts()
         rewind_service = RewindService(
             ledger=ledger, policy=default_policy(), contract_set=contract_set
         )
@@ -2103,6 +2120,8 @@ def explore(
         irreversible_count = None
         if rewind_service is not None:
             import anyio
+
+            _check_gateway_session(wrap_config, contract_set, events)
 
             async def _no_upstream(tool: str, args: dict[str, object]) -> dict[str, object]:
                 raise AssertionError("explore dry-run must never call upstream")
@@ -2457,13 +2476,13 @@ def export_pr(
     if config:
         import anyio
 
-        from belay.contracts.loader import load_contract_set
         from belay.policy.model import default_policy
         from belay.proxy.config import WrapConfig
         from belay.rewind.service import RewindService
 
         wrap_config = WrapConfig.load(config)
-        contract_set_for_rewind = load_contract_set(wrap_config.contracts)
+        contract_set_for_rewind = wrap_config.load_contracts()
+        _check_gateway_session(wrap_config, contract_set_for_rewind, events)
         rewind_service = RewindService(
             ledger=ledger, policy=default_policy(), contract_set=contract_set_for_rewind
         )
@@ -2556,12 +2575,11 @@ def replay(
 
     import anyio
 
-    from belay.contracts.loader import load_contract_set
     from belay.ledger.store import LedgerStore
     from belay.policy.model import default_policy, load_policy
     from belay.proxy.config import WrapConfig
     from belay.proxy.lifecycle import Lifecycle
-    from belay.proxy.upstream import connect_stdio
+    from belay.proxy.upstream import connect_upstreams
 
     override_args = jsonlib.loads(override)
     if not isinstance(override_args, dict):
@@ -2569,11 +2587,12 @@ def replay(
         raise typer.Exit(code=1)
 
     wrap_config = WrapConfig.load(config)
-    contract_set = load_contract_set(wrap_config.contracts)
+    contract_set = wrap_config.load_contracts()
     policy_doc = load_policy(policy) if policy else default_policy()
     ledger = LedgerStore(f"sqlite:///{Path(wrap_config.db).resolve().as_posix()}")
 
     original_events = ledger.read(session_id)
+    _check_gateway_session(wrap_config, contract_set, original_events)
     steps: dict[int, tuple[str, dict[str, Any]]] = {}
     for event in original_events:
         if event.type == "plan_created" and event.step_seq is not None:
@@ -2594,17 +2613,16 @@ def replay(
         if not prior_events:
             typer.echo(f"error: no such replay session to resume: {resume!r}", err=True)
             raise typer.Exit(code=1)
+        _check_gateway_session(wrap_config, contract_set, prior_events)
         resumed_through = max((e.step_seq or 0) for e in prior_events)
     else:
         new_session_id = f"replay_{uuidlib.uuid4().hex[:12]}"
 
     async def _main() -> None:
-        async with connect_stdio(
-            wrap_config.upstream.command, wrap_config.upstream.args, env=dict(os.environ)
-        ) as upstream:
+        async with connect_upstreams(wrap_config, env=dict(os.environ)) as upstream:
             lifecycle = Lifecycle(
                 contract_set=contract_set,
-                unsafe_passthrough_tools=frozenset(wrap_config.unsafe_passthrough),
+                unsafe_passthrough_tools=wrap_config.passthrough_tools(),
                 ledger=ledger,
                 session_id=new_session_id,
                 policy=policy_doc,
@@ -2614,7 +2632,9 @@ def replay(
                 typer.echo(f"resuming {new_session_id} after step {resumed_through}")
             else:
                 lifecycle.start_session(
-                    initiated_by=f"replay:{by}", on_behalf_of=f"replay-of:{session_id}"
+                    initiated_by=f"replay:{by}",
+                    on_behalf_of=f"replay-of:{session_id}",
+                    routing_hash=wrap_config.routing_hash(),
                 )
                 typer.echo(f"new session: {new_session_id} (replay of {session_id})")
 
@@ -2875,15 +2895,14 @@ def run(
 
     import anyio
 
-    from belay.contracts.loader import load_contract_set
     from belay.ledger.store import LedgerStore
     from belay.policy.model import default_policy, load_policy
     from belay.proxy.config import WrapConfig
     from belay.proxy.server import BelayProxyServer
-    from belay.proxy.upstream import connect_stdio
+    from belay.proxy.upstream import connect_upstreams
 
     wrap_config = WrapConfig.load(config)
-    contract_set = load_contract_set(wrap_config.contracts)
+    contract_set = wrap_config.load_contracts()
     policy_doc = load_policy(policy) if policy else default_policy()
     ledger = LedgerStore(f"sqlite:///{Path(wrap_config.db).resolve().as_posix()}")
     session_id = f"s_{uuid.uuid4().hex[:12]}"
@@ -2897,19 +2916,22 @@ def run(
         intent_contract_obj = load_intent_contract(intent_contract)
 
     async def _main() -> None:
-        async with connect_stdio(
-            wrap_config.upstream.command, wrap_config.upstream.args, env=dict(os.environ)
-        ) as upstream:
+        async with connect_upstreams(wrap_config, env=dict(os.environ)) as upstream:
             proxy = BelayProxyServer(
                 upstream,
                 contract_set,
                 ledger,
                 session_id,
-                unsafe_passthrough_tools=frozenset(wrap_config.unsafe_passthrough),
+                unsafe_passthrough_tools=wrap_config.passthrough_tools(),
                 policy=policy_doc,
                 intent_contract=intent_contract_obj,
+                serialize_calls=bool(wrap_config.upstreams),
             )
-            proxy.lifecycle.start_session(effective_initiated_by, effective_on_behalf_of)
+            proxy.lifecycle.start_session(
+                effective_initiated_by,
+                effective_on_behalf_of,
+                routing_hash=wrap_config.routing_hash(),
+            )
             await proxy.run_stdio()
 
     anyio.run(_main)
@@ -2931,7 +2953,6 @@ def plan_command(
 
     import anyio
 
-    from belay.contracts.loader import load_contract_set
     from belay.planner.model import Plan, PlanningSession
     from belay.planner.planner import Planner
     from belay.policy.engine import PolicyEngine
@@ -2939,7 +2960,7 @@ def plan_command(
     from belay.proxy.config import WrapConfig
 
     wrap_config = WrapConfig.load(config)
-    contract_set = load_contract_set(wrap_config.contracts)
+    contract_set = wrap_config.load_contracts()
     policy_doc = load_policy(policy) if policy else default_policy()
     tool_args = jsonlib.loads(args)
     session = PlanningSession(session_id="cli", contract=contract_set.resolve(tool))
@@ -3129,17 +3150,17 @@ def rewind_command(
 
     import anyio
 
-    from belay.contracts.loader import load_contract_set
     from belay.ledger.store import LedgerStore
     from belay.policy.model import default_policy, load_policy
     from belay.proxy.config import WrapConfig
-    from belay.proxy.upstream import connect_stdio
+    from belay.proxy.upstream import connect_upstreams
     from belay.rewind.service import RewindReport, RewindService
 
     wrap_config = WrapConfig.load(config)
-    contract_set = load_contract_set(wrap_config.contracts)
+    contract_set = wrap_config.load_contracts()
     policy_doc = load_policy(policy) if policy else default_policy()
     ledger = LedgerStore(f"sqlite:///{Path(wrap_config.db).resolve().as_posix()}")
+    _check_gateway_session(wrap_config, contract_set, ledger.read(session_id))
     approver = by or getpass.getuser()
     service = RewindService(ledger=ledger, policy=policy_doc, contract_set=contract_set)
 
@@ -3168,16 +3189,13 @@ def rewind_command(
             return await service.rewind(
                 session_id, _no_upstream, to_step=resolved_to_step, dry_run=True, by=approver
             )
-        async with connect_stdio(
-            wrap_config.upstream.command, wrap_config.upstream.args, env=dict(os.environ)
-        ) as upstream:
+        async with connect_upstreams(wrap_config, env=dict(os.environ)) as upstream:
 
-            async def executor(tool: str, args: dict[str, object]) -> dict[str, object]:
+            async def executor(tool: str, args: dict[str, object]) -> Any:
                 result = await upstream.call_tool(tool, args)
                 if result.isError:
                     raise RuntimeError(str(result.content))
-                content = result.structuredContent or {}
-                return dict(content.get("result", content)) if isinstance(content, dict) else {}
+                return result
 
             return await service.rewind(
                 session_id,
