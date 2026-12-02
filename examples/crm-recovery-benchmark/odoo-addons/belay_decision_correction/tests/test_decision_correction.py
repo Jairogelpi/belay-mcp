@@ -35,6 +35,7 @@ class DecisionCorrectionFixture:
         cls.product = cls.env["product.product"].create(
             {
                 "name": "Belay synthetic service",
+                "default_code": f"{cls.ref}-SERVICE",
                 "type": "service",
                 "list_price": 100,
                 "taxes_id": [Command.set(cls.original_tax.ids)],
@@ -42,6 +43,11 @@ class DecisionCorrectionFixture:
         )
         cls.seller = new_test_user(
             cls.env, login="belay_correction_seller", groups="sales_team.group_sale_salesman"
+        )
+        cls.reviewer = new_test_user(
+            cls.env,
+            login="belay_correction_reviewer",
+            groups="belay_decision_correction.group_correction_reviewer",
         )
         cls.outsider = new_test_user(cls.env, login="belay_correction_outsider")
         cls.original, cls.replacement = cls.env["res.partner"].create(
@@ -62,19 +68,21 @@ class DecisionCorrectionFixture:
                     "item_ids": [Command.create({"compute_price": "fixed", "fixed_price": price})],
                 }
             )
-        cls.lead = cls.env["crm.lead"].with_user(cls.seller).create(
-            {
-                "name": cls.ref,
-                "type": "opportunity",
-                "partner_id": cls.original.id,
-                "company_id": cls.company.id,
-            }
+        cls.lead = cls.env["crm.lead"].with_user(cls.seller).browse(
+            cls.env["crm.lead"].with_user(cls.seller).belay_open_customer_decision(
+                cls.ref, cls.original.id
+            )
         )
         cls.quote = cls._create_quote()
         cls.quote.order_line.discount = 12
 
     @classmethod
     def _create_quote(cls):
+        order_id = cls.lead.belay_create_decision_quotation(cls.product.id, 1)
+        return cls.env["sale.order"].with_user(cls.seller).browse(order_id)
+
+    @classmethod
+    def _create_manual_quote(cls):
         context = cls.lead.action_new_quotation()["context"]
         return cls.env["sale.order"].with_user(cls.seller).with_context(**context).create(
             {"order_line": [Command.create({"product_id": cls.product.id, "product_uom_qty": 1})]}
@@ -87,15 +95,31 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
         return self.lead.belay_preview_customer_correction(self.original.id, self.replacement.id)
 
     def _apply(self, plan):
-        return self.lead.belay_apply_customer_correction(
+        return self._approved_request(plan).belay_execute()
+
+    def _submit(self, plan):
+        request_id = self.lead.belay_request_customer_correction(
             self.original.id, self.replacement.id, plan["digest"]
         )
+        return self.env["belay.crm.correction.request"].with_user(self.seller).browse(request_id)
+
+    def _approved_request(self, plan):
+        request = self._submit(plan)
+        request.with_user(self.reviewer).belay_review(True, plan["digest"])
+        return request
 
     def test_native_link_prices_and_taxes_with_rolled_back_preview(self):
         other = self.env["sale.order"].create({"partner_id": self.original.id})
         plan = self._preview()
         self.assertEqual(self.quote.opportunity_id.id, self.lead.id)
         self.assertEqual(plan["blockers"], [])
+        receipts = self.env["belay.crm.decision.receipt"]
+        decision = receipts.browse(plan["decision_receipt_id"])
+        effect = receipts.browse(plan["quotation_receipt_ids"])
+        self.assertEqual(decision.create_uid, self.seller)
+        self.assertEqual(decision.lead_id, self.lead)
+        self.assertEqual(effect.decision_id, decision)
+        self.assertEqual(effect.order_id, self.quote)
         before, after = plan["before"]["orders"][0], plan["after"]["orders"][0]
         self.assertEqual((before["id"], after["id"]), (self.quote.id, self.quote.id))
         pricelist = self.replacement.property_product_pricelist
@@ -136,8 +160,8 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
         self.assertEqual(confirmed.partner_id.id, self.original.id)
 
     def test_independently_linked_quote_needs_review(self):
-        other = self._create_quote()
-        other.origin = False
+        other = self._create_manual_quote()
+        self.assertEqual(other.origin, self.lead.name)
         plan = self._preview()
         self.assertEqual(plan["blockers"], [{"order_id": other.id, "reason": "unattributed"}])
         self.assertEqual(self.quote.partner_id.id, self.original.id)
@@ -154,17 +178,19 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
 
     def test_price_rule_change_invalidates_the_preview(self):
         plan = self._preview()
+        request = self._approved_request(plan)
         self.replacement.property_product_pricelist.item_ids.fixed_price = 130
         with self.assertRaisesRegex(UserError, "preview"):
-            self._apply(plan)
+            request.belay_execute()
         self.assertEqual(self.lead.partner_id.id, self.original.id)
         self.assertEqual(self.quote.amount_total, 106.48)
 
     def test_discount_change_invalidates_the_preview(self):
         plan = self._preview()
+        request = self._approved_request(plan)
         self.quote.order_line.discount = 11
         with self.assertRaisesRegex(UserError, "preview"):
-            self._apply(plan)
+            request.belay_execute()
         self.assertEqual(self.quote.order_line.discount, 11)
         self.assertEqual(self.quote.partner_id.id, self.original.id)
 
@@ -179,6 +205,70 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
         with self.assertRaises(UserError):
             self.lead.belay_preview_customer_correction(self.original.id, other.id)
 
+    def test_requester_cannot_approve_or_apply_a_pending_request(self):
+        plan = self._preview()
+        request = self._submit(plan)
+        self.seller.group_ids += self.env.ref("belay_decision_correction.group_correction_reviewer")
+        with self.assertRaises(AccessError):
+            request.belay_review(True, plan["digest"])
+        with self.assertRaises(UserError):
+            request.belay_execute()
+        self.assertEqual(self.quote.partner_id, self.original)
+
+    def test_normal_orm_cannot_fabricate_receipts_or_approvals(self):
+        plan = self._preview()
+        request = self._submit(plan)
+        with self.assertRaises(AccessError):
+            request.write({"state": "approved"})
+        with self.assertRaises(AccessError):
+            request.with_user(self.reviewer).write({"state": "approved"})
+        receipts = self.env["belay.crm.decision.receipt"].with_user(self.seller)
+        with self.assertRaises(AccessError):
+            receipts.create({"reference": "false"})
+        with self.assertRaises(AccessError):
+            receipts.search([("lead_id", "=", self.lead.id)], limit=1).write({"reference": "false"})
+
+    def test_reviewer_is_bound_to_the_exact_plan_and_can_reject(self):
+        plan = self._preview()
+        request = self._submit(plan)
+        with self.assertRaises(UserError):
+            request.with_user(self.reviewer).belay_review(True, "different")
+        request.with_user(self.reviewer).belay_review(False, plan["digest"])
+        with self.assertRaises(UserError):
+            request.belay_execute()
+        self.assertEqual(request.state, "rejected")
+
+    def test_an_attributed_quotation_cannot_silently_leave_the_scope(self):
+        self.quote.opportunity_id = False
+        plan = self._preview()
+        self.assertIn(
+            {"order_id": self.quote.id, "reason": "traced_quotation_detached"}, plan["blockers"]
+        )
+        self.assertIsNone(plan["digest"])
+
+    def test_request_cannot_be_approved_through_caller_defaults(self):
+        plan = self._preview()
+        request_id = self.lead.with_context(
+            default_state="approved", default_reviewer_id=self.reviewer.id
+        ).belay_request_customer_correction(self.original.id, self.replacement.id, plan["digest"])
+        request = self.env["belay.crm.correction.request"].with_user(self.seller).browse(request_id)
+        self.assertEqual(request.state, "pending")
+        self.assertFalse(request.reviewer_id)
+        with self.assertRaises(UserError):
+            request.belay_execute()
+
+    def test_execution_is_idempotent_and_records_the_actors(self):
+        plan = self._preview()
+        request = self._approved_request(plan)
+        with self.assertRaises(AccessError):
+            request.with_user(self.reviewer).belay_execute()
+        self.assertEqual(request.belay_execute(), request.belay_execute())
+        self.assertEqual(request.state, "applied")
+        self.assertEqual(request.create_uid, self.seller)
+        self.assertEqual(request.reviewer_id, self.reviewer)
+        self.assertTrue(request.applied_at)
+        self.assertEqual(self.quote.amount_total, 116.16)
+
 
 @tagged("post_install", "-at_install")
 class TestDecisionCorrectionAPI(DecisionCorrectionFixture, HttpCase):
@@ -187,6 +277,10 @@ class TestDecisionCorrectionAPI(DecisionCorrectionFixture, HttpCase):
             "rpc", "Belay correction test", datetime.now() + timedelta(minutes=10)
         )
         headers = {"Authorization": f"Bearer {key}", "X-Odoo-Database": self.env.cr.dbname}
+        reviewer_key = self.env["res.users.apikeys"].with_user(self.reviewer)._generate(
+            "rpc", "Belay reviewer test", datetime.now() + timedelta(minutes=10)
+        )
+        reviewer_headers = {**headers, "Authorization": f"Bearer {reviewer_key}"}
         self.env.flush_all()
         payload = {
             "ids": self.lead.ids,
@@ -204,9 +298,48 @@ class TestDecisionCorrectionAPI(DecisionCorrectionFixture, HttpCase):
         self.assertEqual(observed_before["amount_total"], 106.48)
         self.assertEqual(observed_before["partner_id"][0], self.original.id)
 
-        applied = self.url_open(
+        submitted = self.url_open(
+            "/json/2/crm.lead/belay_request_customer_correction",
+            json={**payload, "preview_digest": plan["digest"]},
+            headers=headers,
+        )
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        legacy_apply = self.url_open(
             "/json/2/crm.lead/belay_apply_customer_correction",
             json={**payload, "preview_digest": plan["digest"]},
+            headers=headers,
+        )
+        self.assertEqual(legacy_apply.status_code, 404, legacy_apply.text)
+        review_copy = self.url_open(
+            "/json/2/belay.crm.correction.request/read",
+            json={"ids": [submitted.json()], "fields": ["plan", "state"]},
+            headers=reviewer_headers,
+        )
+        self.assertEqual(review_copy.status_code, 200, review_copy.text)
+        stored = review_copy.json()[0]
+        self.assertEqual(stored["state"], "pending")
+        self.assertEqual(stored["plan"], plan)
+        review_payload = {
+            "ids": [submitted.json()],
+            "preview_digest": stored["plan"]["digest"],
+            "approve": True,
+        }
+        own_review = self.url_open(
+            "/json/2/belay.crm.correction.request/belay_review",
+            json=review_payload,
+            headers=headers,
+        )
+        self.assertEqual(own_review.status_code, 403, own_review.text)
+        reviewed = self.url_open(
+            "/json/2/belay.crm.correction.request/belay_review",
+            json=review_payload,
+            headers=reviewer_headers,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(self._read_quote(headers)["amount_total"], 106.48)
+        applied = self.url_open(
+            "/json/2/belay.crm.correction.request/belay_execute",
+            json={"ids": [submitted.json()]},
             headers=headers,
         )
         self.assertEqual(applied.status_code, 200, applied.text)

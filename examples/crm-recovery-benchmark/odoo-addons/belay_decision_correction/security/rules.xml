@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="rule_belay_receipt_actor_company" model="ir.rule">
+        <field name="name">Belay receipt owner and company</field>
+        <field name="model_id" ref="model_belay_crm_decision_receipt"/>
+        <field name="domain_force">[('create_uid', '=', user.id), ('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_belay_request_company" model="ir.rule">
+        <field name="name">Belay correction company</field>
+        <field name="model_id" ref="model_belay_crm_correction_request"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_belay_request_actor" model="ir.rule">
+        <field name="name">Belay requester sees own corrections</field>
+        <field name="model_id" ref="model_belay_crm_correction_request"/>
+        <field name="groups" eval="[(4, ref('sales_team.group_sale_salesman'))]"/>
+        <field name="domain_force">[('create_uid', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_belay_request_reviewer" model="ir.rule">
+        <field name="name">Belay reviewer sees corrections in the company</field>
+        <field name="model_id" ref="model_belay_crm_correction_request"/>
+        <field name="groups" eval="[(4, ref('group_correction_reviewer'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+</odoo>

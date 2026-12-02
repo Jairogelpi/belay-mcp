@@ -1,0 +1,4 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_belay_receipt_sales,belay.receipt.sales,model_belay_crm_decision_receipt,sales_team.group_sale_salesman,1,0,1,0
+access_belay_request_sales,belay.request.sales,model_belay_crm_correction_request,sales_team.group_sale_salesman,1,1,1,0
+access_belay_request_reviewer,belay.request.reviewer,model_belay_crm_correction_request,group_correction_reviewer,1,1,0,0

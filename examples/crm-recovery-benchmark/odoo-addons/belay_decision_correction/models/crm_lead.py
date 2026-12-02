@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+import math
 import re
 from contextlib import closing
 
-from odoo import models
-from odoo.exceptions import UserError
+from odoo import api, models
+from odoo.exceptions import AccessError, UserError
+from odoo.fields import Command
 from odoo.tools import SQL
 
 _LAB_REFERENCE = re.compile(r"BELAYDECISION-[0-9a-f]{32}")
@@ -15,46 +17,141 @@ _LAB_REFERENCE = re.compile(r"BELAYDECISION-[0-9a-f]{32}")
 class CrmLead(models.Model):
     _inherit = "crm.lead"
 
+    def _belay_check_lab(self, reference):
+        if self.env.cr.dbname != "belay_crm_benchmark":
+            raise UserError(self.env._("Decision correction is restricted to the disposable lab."))
+        if not isinstance(reference, str) or not _LAB_REFERENCE.fullmatch(reference):
+            raise UserError(self.env._("Select a synthetic lab opportunity."))
+
+    def _belay_check_customers(self, partners, reference, company):
+        partners.check_access("read")
+        for partner in partners:
+            if (
+                not re.fullmatch(rf"{reference}-[A-Z0-9]+", partner.ref or "")
+                or not partner.active
+                or (partner.company_id and partner.company_id != company)
+            ):
+                raise UserError(self.env._("Both customers must belong to this lab decision."))
+
+    @api.model
+    def belay_open_customer_decision(self, reference, partner_id):
+        """Create a native opportunity and record which account selected its customer."""
+        self._belay_check_lab(reference)
+        partner = self.env["res.partner"].browse(partner_id).exists()
+        if len(partner) != 1:
+            raise UserError(self.env._("Select one synthetic customer."))
+        company = self.env.company
+        self._belay_check_customers(partner, reference, company)
+        with self.env.cr.savepoint():
+            lead = self.with_context({}, allowed_company_ids=[company.id]).create(
+                {
+                    "name": reference,
+                    "type": "opportunity",
+                    "partner_id": partner.id,
+                    "company_id": company.id,
+                }
+            )
+            self.env["belay.crm.decision.receipt"]._belay_create_record(
+                {
+                    "reference": f"opportunity:{lead.id}",
+                    "lead_id": lead.id,
+                    "partner_id": lead.partner_id.id,
+                    "company_id": lead.company_id.id,
+                }
+            )
+        return lead.id
+
+    def _belay_decision_receipt(self):
+        receipt = self.env["belay.crm.decision.receipt"].search(
+            [("reference", "=", f"opportunity:{self.id}"), ("company_id", "=", self.company_id.id)],
+            limit=1,
+        )
+        if not receipt or receipt.create_uid != self.env.user:
+            raise AccessError(self.env._("This account has no creation receipt for the decision."))
+        return receipt
+
+    def belay_create_decision_quotation(self, product_id, quantity):
+        """Create a native quotation and record its causal link in the same transaction."""
+        self.ensure_one()
+        self._belay_correction_lock(self)
+        self._belay_check_lab(self.name)
+        decision = self._belay_decision_receipt()
+        if self.partner_id != decision.partner_id:
+            raise UserError(self.env._("The recorded customer changed."))
+        self._belay_check_customers(self.partner_id, self.name, self.company_id)
+        product = self.env["product.product"].browse(product_id).exists()
+        product.check_access("read")
+        if (
+            len(product) != 1
+            or product.default_code != f"{self.name}-SERVICE"
+            or type(quantity) not in (int, float)
+            or not math.isfinite(quantity)
+            or quantity <= 0
+        ):
+            raise UserError(self.env._("Select a lab product and a finite positive quantity."))
+        with self.env.cr.savepoint():
+            context = self.action_new_quotation()["context"]
+            orders = self.env["sale.order"].with_context(
+                context, allowed_company_ids=[self.company_id.id]
+            )
+            order = orders.create(
+                {
+                    "order_line": [
+                        Command.create({"product_id": product.id, "product_uom_qty": quantity})
+                    ],
+                }
+            )
+            self.env["belay.crm.decision.receipt"]._belay_create_record(
+                {
+                    "reference": f"quotation:{order.id}",
+                    "lead_id": order.opportunity_id.id,
+                    "partner_id": order.partner_id.id,
+                    "company_id": order.company_id.id,
+                    "decision_id": decision.id,
+                    "order_id": order.id,
+                }
+            )
+        return order.id
+
     def _belay_correction_scope(self, expected_partner_id, replacement_partner_id):
         self.ensure_one()
         if self.env.cr.dbname != "belay_crm_benchmark":
             raise UserError(self.env._("Decision correction is restricted to the disposable lab."))
         self._belay_correction_lock(self)
-        if self.type != "opportunity" or not _LAB_REFERENCE.fullmatch(self.name or ""):
+        self._belay_check_lab(self.name)
+        if self.type != "opportunity":
             raise UserError(self.env._("Select a synthetic lab opportunity."))
-        if not self.partner_id or self.partner_id.id != expected_partner_id:
+        decision = self._belay_decision_receipt()
+        if self.partner_id != decision.partner_id or decision.partner_id.id != expected_partner_id:
             raise UserError(self.env._("The opportunity customer changed before correction."))
         replacement = self.env["res.partner"].browse(replacement_partner_id).exists()
         if len(replacement) != 1 or replacement == self.partner_id:
             raise UserError(self.env._("Select a different synthetic customer."))
-        partners = self.partner_id | replacement
-        partners.check_access("read")
-        for partner in partners:
-            if (
-                not re.fullmatch(rf"{self.name}-[A-Z0-9]+", partner.ref or "")
-                or not partner.active
-                or (partner.company_id and partner.company_id != self.company_id)
-            ):
-                raise UserError(self.env._("Both customers must belong to this lab decision."))
+        self._belay_check_customers(self.partner_id | replacement, self.name, self.company_id)
 
         # Find every linked row before applying record rules. A hidden quotation or
         # line must make the whole operation fail its access check.
+        sale_orders = self.env["sale.order"]
         order_ids = self.env.execute_query(
-            SQL("SELECT id FROM sale_order WHERE opportunity_id = %s ORDER BY id", self.id)
+            SQL(
+                "SELECT id FROM sale_order WHERE opportunity_id = %s ORDER BY id",
+                self.id,
+                to_flush=sale_orders._fields["opportunity_id"],
+            )
         )
-        orders = self.env["sale.order"].browse([row[0] for row in order_ids])
+        orders = sale_orders.browse([row[0] for row in order_ids])
         self._belay_correction_lock(orders)
         if orders:
+            sale_lines = self.env["sale.order.line"]
             line_ids = self.env.execute_query(
                 SQL(
                     "SELECT id FROM sale_order_line WHERE order_id IN %s ORDER BY id",
                     tuple(orders.ids),
+                    to_flush=sale_lines._fields["order_id"],
                 )
             )
-            self._belay_correction_lock(
-                self.env["sale.order.line"].browse([row[0] for row in line_ids])
-            )
-        return orders, replacement
+            self._belay_correction_lock(sale_lines.browse([row[0] for row in line_ids]))
+        return orders, replacement, decision
 
     def _belay_correction_lock(self, records):
         if records:
@@ -63,13 +160,16 @@ class CrmLead(models.Model):
             if records.try_lock_for_update() != records:
                 raise UserError(self.env._("A linked record is being edited. Preview again."))
 
-    def _belay_correction_blockers(self, orders):
-        if not orders:
+    def _belay_correction_blockers(self, orders, traced_orders):
+        blockers = [
+            {"order_id": order.id, "reason": "traced_quotation_detached"}
+            for order in traced_orders - orders
+        ]
+        if not orders and not blockers:
             return [{"reason": "no_linked_quotations"}]
-        blockers = []
         for order in orders:
             reason = None
-            if order.origin != self.name or order.company_id != self.company_id:
+            if order not in traced_orders or order.company_id != self.company_id:
                 reason = "unattributed"
             elif order.state != "draft" or order.locked:
                 reason = "not_draft"
@@ -141,12 +241,19 @@ class CrmLead(models.Model):
         self.env.flush_all()
         return self._belay_correction_snapshot(orders)
 
-    def _belay_correction_plan(self, orders, replacement):
+    def _belay_correction_plan(self, orders, replacement, decision):
+        effects = self.env["belay.crm.decision.receipt"].search(
+            [("decision_id", "=", decision.id)], order="id"
+        )
+        traced_orders = effects.order_id
+        traced_orders.check_access("read")
         plan = {
             "before": self._belay_correction_snapshot(orders),
             "after": None,
-            "blockers": self._belay_correction_blockers(orders),
+            "blockers": self._belay_correction_blockers(orders, traced_orders),
             "digest": None,
+            "decision_receipt_id": decision.id,
+            "quotation_receipt_ids": effects.ids,
         }
         if not plan["blockers"]:
             with closing(self.env.cr.savepoint()):
@@ -161,19 +268,40 @@ class CrmLead(models.Model):
 
     def belay_preview_customer_correction(self, expected_partner_id, replacement_partner_id):
         """Preview a synthetic correction using Odoo's live CRM and sale models."""
-        orders, replacement = self._belay_correction_scope(
+        orders, replacement, decision = self._belay_correction_scope(
             expected_partner_id, replacement_partner_id
         )
-        return self._belay_correction_plan(orders, replacement)
+        return self._belay_correction_plan(orders, replacement, decision)
 
-    def belay_apply_customer_correction(
+    def belay_request_customer_correction(
+        self, expected_partner_id, replacement_partner_id, preview_digest
+    ):
+        """Store the exact current preview and pass it to an independent reviewer."""
+        orders, replacement, decision = self._belay_correction_scope(
+            expected_partner_id, replacement_partner_id
+        )
+        plan = self._belay_correction_plan(orders, replacement, decision)
+        if not plan["digest"] or preview_digest != plan["digest"]:
+            raise UserError(self.env._("The current correction requires a new preview."))
+        request = self.env["belay.crm.correction.request"]._belay_create_record(
+            {
+                "company_id": self.company_id.id,
+                "decision_id": decision.id,
+                "replacement_id": replacement.id,
+                "plan": plan,
+                "state": "pending",
+            }
+        )
+        return request.id
+
+    def _belay_execute_approved_correction(
         self, expected_partner_id, replacement_partner_id, preview_digest
     ):
         """Revalidate the preview under locks and verify the resulting business state."""
-        orders, replacement = self._belay_correction_scope(
+        orders, replacement, decision = self._belay_correction_scope(
             expected_partner_id, replacement_partner_id
         )
-        plan = self._belay_correction_plan(orders, replacement)
+        plan = self._belay_correction_plan(orders, replacement, decision)
         if not plan["digest"] or preview_digest != plan["digest"]:
             raise UserError(self.env._("The current correction requires a new preview."))
         with self.env.cr.savepoint():
