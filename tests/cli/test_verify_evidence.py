@@ -7,10 +7,14 @@ the "no Belay installation needed" claim, tested literally.
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 from pathlib import Path
 
+import pytest
 from belay.cli.main import app
+from belay.ledger.signing import SigningKey
 from belay.ledger.store import LedgerStore
 from typer.testing import CliRunner
 
@@ -33,6 +37,27 @@ def test_keygen_writes_a_private_key_and_a_separate_pub_file(tmp_path: Path) -> 
     assert key_path.exists()
     assert (tmp_path / "signing.key.pub").exists()
     assert b"PRIVATE KEY" in key_path.read_bytes()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("replace_existing", [False, True])
+def test_keygen_keeps_private_key_owner_only(tmp_path: Path, replace_existing: bool) -> None:
+    key_path = tmp_path / "signing.key"
+    if replace_existing:
+        key_path.write_text("old key", encoding="utf-8")
+        key_path.chmod(0o644)
+
+    previous_umask = os.umask(0o022)
+    try:
+        result = runner.invoke(app, ["keygen", str(key_path)])
+    finally:
+        os.umask(previous_umask)
+
+    assert result.exit_code == 0, result.output
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    assert key_path.with_suffix(".key.pub").read_text().strip() == SigningKey.load(
+        key_path
+    ).public_hex()
 
 
 def test_verify_export_then_verify_evidence_roundtrip_in_a_db_free_directory(
