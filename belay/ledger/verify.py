@@ -8,12 +8,12 @@ from __future__ import annotations
 from belay.ledger.model import GENESIS_HASH, Event, VerifyReport
 from belay.ledger.store import compute_hash
 
-# For a committed step, these event types MUST all be present (spec §9.2:
-# "every committed step has its journal, capture (if contracted), result,
-# and registered compensation"). `state_captured` is conditional on the
-# contract declaring a `capture` block, so it is not required here — the
-# ledger alone can't tell whether one was declared.
-_REQUIRED_FOR_COMMITTED = ("step_journaled", "result_recorded", "compensation_registered")
+# Evidence required for every committed step (spec §9.2).
+_REQUIRED_FOR_COMMITTED: tuple[str, ...] = (
+    "step_journaled",
+    "result_recorded",
+    "compensation_registered",
+)
 
 
 def verify_chain(events: list[Event]) -> VerifyReport:
@@ -50,21 +50,29 @@ def verify_coherence(events: list[Event]) -> VerifyReport:
 
     Every `step_committed` step must also have a `step_journaled`,
     `result_recorded`, and `compensation_registered` event for the same
-    step. Every `compensation_executed` event must reference a step that
-    was committed.
+    step. If the journal declares a capture requirement, the step must
+    also have a `state_captured` event. Older journals carry no capture
+    requirement metadata, so only the unconditional checks apply to them.
+    Every `compensation_executed` event must reference a committed step.
     """
     by_session: dict[str, dict[int, set[str]]] = {}
+    capture_required: set[tuple[str, int]] = set()
     for ev in events:
         if ev.step_seq is None:
             continue
         types = by_session.setdefault(ev.session_id, {}).setdefault(ev.step_seq, set())
         types.add(ev.type)
+        if ev.type == "step_journaled" and ev.payload.get("capture_required") is True:
+            capture_required.add((ev.session_id, ev.step_seq))
 
     errors: list[str] = []
     for session_id, steps in by_session.items():
         for step_seq, types in steps.items():
             if "step_committed" in types:
-                for required in _REQUIRED_FOR_COMMITTED:
+                required_events = _REQUIRED_FOR_COMMITTED
+                if (session_id, step_seq) in capture_required:
+                    required_events += ("state_captured",)
+                for required in required_events:
                     if required not in types:
                         errors.append(
                             f"session {session_id} step {step_seq}: committed without {required}"

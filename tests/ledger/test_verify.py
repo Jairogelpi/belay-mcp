@@ -87,3 +87,20 @@ def test_verify_coherence_flags_orphan_compensation_executed() -> None:
     report = verify_coherence(store.read("s1"))
     assert not report.ok
     assert any("compensation_executed" in e for e in report.errors)
+
+
+def test_verify_coherence_flags_committed_step_without_its_required_capture() -> None:
+    """@spec("9.2") — a committed step needs its own contracted snapshot."""
+    with LedgerStore() as store:
+        store.append("s1", "step_journaled", {"capture_required": True}, step_seq=1)
+        store.append("s2", "state_captured", {}, step_seq=1)
+        store.append("s1", "state_captured", {}, step_seq=2)
+        store.append("s1", "result_recorded", {}, step_seq=1)
+        store.append("s1", "compensation_registered", {}, step_seq=1)
+        store.append("s1", "step_committed", {}, step_seq=1)
+        events = store.read_all()
+
+    assert verify_chain(events).ok
+    report = verify_coherence(events)
+    assert not report.ok
+    assert report.errors == ["session s1 step 1: committed without state_captured"]

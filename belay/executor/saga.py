@@ -160,29 +160,31 @@ class SagaExecutor:
         read_only: bool = False,
     ) -> StepResult:
         scope: Scope = {"args": args, "result": None, "context": context or {}, "state": {}}
+        capture = contract.capture if contract is not None else None
 
         try:
             # 1. journaled
+            journal_payload = redact(
+                {
+                    "tool": tool,
+                    "args": args,
+                    "contract": contract.tool if contract is not None else None,
+                    "reversibility": contract.reversibility if contract is not None else None,
+                },
+                contract,
+            )
+            journal_payload["capture_required"] = capture is not None
             self.ledger.append(
                 session_id,
                 "step_journaled",
-                redact(
-                    {
-                        "tool": tool,
-                        "args": args,
-                        "contract": contract.tool if contract is not None else None,
-                        "reversibility": contract.reversibility if contract is not None else None,
-                    },
-                    contract,
-                ),
+                journal_payload,
                 step_seq=step_seq,
                 set_hash=set_hash,
             )
             _fire(on_stage, "journaled")
 
             # 2. capturing
-            if contract is not None and contract.capture is not None:
-                capture = contract.capture
+            if capture is not None:
                 self._check_capture_is_read_only(capture.tool)
                 capture_args = _materialize(capture.args, scope)
                 snapshot = _as_dict(await executor(capture.tool, capture_args))
