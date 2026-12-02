@@ -239,3 +239,35 @@ def test_upstream_replay_hook_yields_better_than_simulated_basis() -> None:
     assert step1.outcome == "diverged"
     assert step1.basis == "sql_simulator"
     assert step1.detail == {"row_count": 0}
+
+
+def test_changed_arguments_do_not_reuse_the_original_plan_estimate() -> None:
+    with LedgerStore() as store:
+        _seed_session(store)
+        events = store.read("s1")
+
+    report = run_counterfactual(events, at_step_seq=1, override={"args": {"before_year": 2020}})
+
+    assert report.steps[0].outcome == "unknown"
+    assert report.steps[0].basis is None
+
+
+def test_read_only_estimator_receives_the_effective_counterfactual_arguments() -> None:
+    with LedgerStore() as store:
+        _seed_session(store)
+        events = store.read("s1")
+
+    def estimate(tool: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        if tool == "crm.bulk_delete":
+            return "sql_simulator", {"before_year": args["before_year"]}
+        return None
+
+    report = run_counterfactual(
+        events,
+        at_step_seq=1,
+        override={"args": {"before_year": 2020}},
+        upstream_replay=estimate,
+    )
+
+    assert report.steps[0].basis == "sql_simulator"
+    assert report.steps[0].detail == {"before_year": 2020}
