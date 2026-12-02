@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "belay-mcp"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "An MCP proxy giving AI agents safe, reversible tool execution: contracts, dry-run planning, policy, approvals, saga execution, and rewind."
 readme = "README.md"
 license = "MIT"

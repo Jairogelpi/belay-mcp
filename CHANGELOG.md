@@ -8,6 +8,17 @@ once it reaches 1.0.
 
 ## [Unreleased]
 
+### CRM recovery pilot
+
+- `belay-conformance crm-pilot` runs five synthetic contact-import scenarios
+  from an installed wheel. It tests denial, clean recovery, a simulated
+  irreversible notification, a concurrent edit, and an inverse that claims
+  success without restoring the contact. It also checks the signed evidence
+  for each scenario. See the [pilot instructions](examples/crm-recovery-benchmark/README.md).
+- The optional Odoo 19 lab addon holds a row lock while checking and restoring
+  a contact's email. It checks the creation version before removing a contact
+  created by the import, preserving subsequent edits.
+
 ### Fixed
 
 - **`belay init --client codex` wrote a config file Codex never reads:** the default `--scope project` resolved to `<project>/.codex/config.toml`, which a real, currently-installed Codex CLI (v0.147.0) never loads -- `codex doctor` reports exactly one `config.toml`, `$CODEX_HOME/config.toml` (`~/.codex/config.toml` by default); there is no project-scoped Codex config at all. Confirmed live: a `belay init --client codex` registration was invisible to `codex mcp list`, and a real `codex exec` agent reported the `belay` tool "not available in this session." README's compatibility table claimed the opposite (`.codex/config.toml` project root as the documented default). `belay connect`'s codex registration was unaffected -- it shells out to the real `codex mcp add`, which always writes to the one file Codex actually reads. Fixed by making codex always resolve to `~/.codex/config.toml` regardless of `--scope` (`_client_config_path`, `belay/cli/main.py`), with a one-line notice on `belay init` when `--scope project` was explicitly requested, so the redirect isn't silent. Re-verified live after the fix: `belay init --client codex` with the default scope now registers where `codex mcp list` and a real `codex exec` agent both see it.

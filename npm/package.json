@@ -1,6 +1,6 @@
 {
   "name": "belay-mcp",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "description": "Belay: safe, reversible tool execution for AI agents. npm wrapper around the belay-mcp PyPI package -- lets `npx belay-mcp` and MCP-client `npx` configs work without a manual pip install.",
   "license": "MIT",
   "homepage": "https://github.com/Jairogelpi/belay-mcp",
