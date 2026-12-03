@@ -54,8 +54,14 @@ class BelayCorrectionRequest(models.Model):
     decision_id = fields.Many2one(
         "belay.crm.decision.receipt", required=True, readonly=True, ondelete="restrict"
     )
+    lead_id = fields.Many2one(
+        related="decision_id.lead_id", string="Opportunity", store=True, index=True
+    )
+    original_partner_id = fields.Many2one(
+        related="decision_id.partner_id", string="Original customer"
+    )
     replacement_id = fields.Many2one(
-        "res.partner", required=True, readonly=True, ondelete="restrict"
+        "res.partner", string="Proposed customer", required=True, readonly=True, ondelete="restrict"
     )
     plan = fields.Json(required=True, readonly=True)
     state = fields.Selection(
@@ -90,6 +96,13 @@ class BelayCorrectionRequest(models.Model):
             raise UserError(self.env._("Only a pending correction can receive a review decision."))
         if preview_digest != self.plan["digest"]:
             raise UserError(self.env._("Review the exact preview stored on this request."))
+        if approve:
+            lead = self.lead_id.with_user(self.create_uid).with_context(
+                {}, allowed_company_ids=self.company_id.ids
+            )
+            lead._belay_revalidate_preview(
+                self.original_partner_id.id, self.replacement_id.id, preview_digest
+            )
         self._belay_write_record(
             {
                 "state": "approved" if approve else "rejected",

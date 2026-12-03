@@ -108,6 +108,105 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
         request.with_user(self.reviewer).belay_review(True, plan["digest"])
         return request
 
+    def _open_correction_wizard(self):
+        action = self.lead.action_belay_prepare_correction()
+        return self.env[action["res_model"]].with_user(self.seller).with_context(
+            **action["context"]
+        ).create({"replacement_id": self.replacement.id})
+
+    def test_decisions_tab_preserves_the_original_decision_and_scopes_the_change(self):
+        other = self.env["sale.order"].create({"partner_id": self.original.id})
+        original_note = "<p>Keep this delivery instruction</p>"
+        self.quote.note = original_note
+        view = self.lead.get_view(view_id=self.env.ref("crm.crm_lead_view_form").id)
+        self.assertIn('name="belay_decisions"', view["arch"])
+        self.assertEqual(self.lead.belay_decision_receipt_ids.order_id, self.quote)
+        self.quote.name = "<b>Belay quoted name</b>"
+
+        wizard = self._open_correction_wizard()
+        wizard.action_preview()
+        self.assertEqual(wizard.plan["before"]["orders"][0]["total"], 106.48)
+        self.assertEqual(wizard.plan["after"]["orders"][0]["total"], 116.16)
+        self.assertIn("116.16", wizard.preview_html)
+        self.assertIn("&lt;b&gt;Belay quoted name&lt;/b&gt;", wizard.preview_html)
+        self.assertEqual(self.lead.partner_id, self.original)
+
+        action = wizard.action_submit()
+        self.assertEqual(wizard.action_submit()["res_id"], action["res_id"])
+        request = self.env[action["res_model"]].with_user(self.seller).browse(action["res_id"])
+        self.assertEqual(request.lead_id, self.lead)
+        self.assertIn("116.16", request.with_user(self.reviewer).preview_html)
+        self.assertFalse(request.can_review)
+        with self.assertRaises(AccessError):
+            request.action_approve_preview()
+        request.with_user(self.reviewer).action_approve_preview()
+        self.assertTrue(request.can_apply)
+        self.assertFalse(request.with_user(self.reviewer).can_apply)
+        self.assertEqual(request.action_apply_preview()["res_id"], self.lead.id)
+        self.assertEqual(request.state, "applied")
+        self.assertEqual(request.reviewer_id, self.reviewer)
+        self.assertEqual(self.quote.amount_total, 116.16)
+        self.assertEqual(self.quote.order_line.discount, 12)
+        self.assertEqual(self.quote.note, original_note)
+        self.assertEqual(other.partner_id, self.original)
+        self.assertEqual(self.lead.belay_decision_receipt_ids.partner_id, self.original)
+        self.assertEqual(self.lead.belay_correction_request_ids, request)
+
+    def test_review_action_requires_a_fresh_preview_when_the_quote_changes(self):
+        wizard = self._open_correction_wizard()
+        wizard.action_preview()
+        request_id = wizard.action_submit()["res_id"]
+        request = self.env["belay.crm.correction.request"].with_user(self.reviewer).browse(
+            request_id
+        )
+        self.quote.order_line.discount = 11
+        with self.assertRaisesRegex(UserError, "preview"):
+            request.action_approve_preview()
+        self.assertEqual(request.state, "pending")
+        self.assertEqual(self.lead.partner_id, self.original)
+        request.action_reject_preview()
+        self.assertEqual(request.state, "rejected")
+
+    def test_wizard_displays_blockers_and_cannot_submit_them(self):
+        self._create_manual_quote()
+        wizard = self._open_correction_wizard()
+        wizard.action_preview()
+        self.assertIn("recorded decision", wizard.preview_html)
+        self.assertFalse(wizard.can_submit)
+        with self.assertRaises(UserError):
+            wizard.action_submit()
+
+    def test_inbox_and_decision_history_respect_company_and_actor(self):
+        wizard = self._open_correction_wizard()
+        wizard.action_preview()
+        request_id = wizard.action_submit()["res_id"]
+        requests = self.env["belay.crm.correction.request"]
+        self.assertTrue(requests.with_user(self.reviewer).search([("id", "=", request_id)]))
+        with self.assertRaises(AccessError):
+            requests.with_user(self.outsider).browse(request_id).check_access("read")
+        other_company = self.env["res.company"].create({"name": "Other Belay company"})
+        self.reviewer.company_ids += other_company
+        self.assertFalse(
+            requests.with_user(self.reviewer)
+            .with_context(allowed_company_ids=[other_company.id])
+            .search([("id", "=", request_id)])
+        )
+        manual = self.env["crm.lead"].with_user(self.seller).create({"name": "Manual opportunity"})
+        self.assertFalse(manual.belay_can_propose)
+        with self.assertRaises(UserError):
+            manual.action_belay_prepare_correction()
+
+    def test_decisions_tab_is_translated_in_spanish(self):
+        self.env["res.lang"]._activate_lang("es_ES")
+        self.env["ir.module.module"].search(
+            [("name", "=", "belay_decision_correction")]
+        )._update_translations(filter_lang=["es_ES"])
+        view = self.lead.with_context(lang="es_ES").get_view(
+            view_id=self.env.ref("crm.crm_lead_view_form").id
+        )
+        self.assertIn('string="Decisiones"', view["arch"])
+        self.assertIn('string="Corregir cliente"', view["arch"])
+
     def test_native_link_prices_and_taxes_with_rolled_back_preview(self):
         other = self.env["sale.order"].create({"partner_id": self.original.id})
         plan = self._preview()
@@ -272,6 +371,94 @@ class TestDecisionCorrection(DecisionCorrectionFixture, TransactionCase):
 
 @tagged("post_install", "-at_install")
 class TestDecisionCorrectionAPI(DecisionCorrectionFixture, HttpCase):
+    def _run_browser_flow(self, path, user, steps):
+        wait_for = """
+            async function waitFor(find) {
+                for (let attempt = 0; attempt < 160; attempt++) {
+                    const item = find();
+                    if (item) {
+                        return item;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 125));
+                }
+                throw new Error("Expected control or data was not visible: " + find);
+            }
+            const visible = selector => {
+                const element = document.querySelector(selector);
+                return element?.getClientRects().length && element;
+            };
+        """
+        self.browser_js(
+            path,
+            f"(async () => {{{wait_for}{steps}console.log('test successful');}})()",
+            ready="Boolean(document.querySelector('.o_web_client'))",
+            login=user.login,
+        )
+
+    def test_decisions_tab_in_the_browser_with_two_accounts(self):
+        lead_path = f"/odoo/crm.lead/{self.lead.id}"
+        self._run_browser_flow(
+            lead_path,
+            self.seller,
+            """
+                (await waitFor(() => visible('a[name="belay_decisions"]'))).click();
+                await waitFor(() => document.body.innerText.includes("opportunity:"));
+                const correct = await waitFor(
+                    () => visible('button[name="action_belay_prepare_correction"]')
+                );
+                correct.click();
+                const input = await waitFor(() => visible('.modal [name="replacement_id"] input'));
+                input.focus();
+                input.value = 'BETA';
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                (await waitFor(() => Array.from(
+                    document.querySelectorAll('.o-autocomplete--dropdown-item a')
+                ).find(option => option.innerText.trim() === 'BETA'))).click();
+                (await waitFor(() => visible('.modal button[name="action_preview"]'))).click();
+                await waitFor(() => document.querySelector('.modal')?.innerText.includes('116.16'));
+                (await waitFor(() => visible('.modal button[name="action_submit"]'))).click();
+                await waitFor(() => visible('.o_form_sheet [name="preview_html"]'));
+                if (visible('button[name="action_approve_preview"]')) {
+                    throw new Error('Requester sees an approval control.');
+                }
+            """,
+        )
+        request = self.lead.belay_correction_request_ids
+        self.assertEqual(len(request), 1)
+        self.assertEqual(request.state, "pending")
+        self.assertEqual(self.quote.amount_total, 106.48)
+        inbox = self.env.ref("belay_decision_correction.action_correction_reviews")
+        self._run_browser_flow(
+            f"/odoo/action-{inbox.id}",
+            self.reviewer,
+            """
+                const customer = await waitFor(() => Array.from(
+                    document.querySelectorAll('.o_data_row td[name="replacement_id"]')
+                ).find(cell => cell.innerText.trim() === 'BETA'));
+                customer.click();
+                await waitFor(() => document.body.innerText.includes('116.16'));
+                (await waitFor(() => visible('button[name="action_approve_preview"]'))).click();
+                await waitFor(() => visible('.o_statusbar_status .o_arrow_button_current')
+                    ?.innerText.trim() === 'Approved');
+                if (visible('button[name="action_apply_preview"]')) {
+                    throw new Error('Reviewer sees an apply control.');
+                }
+            """,
+        )
+        self.assertEqual(request.state, "approved")
+        self.assertEqual(self.quote.amount_total, 106.48)
+        self._run_browser_flow(
+            f"/odoo/{request._name}/{request.id}",
+            self.seller,
+            """
+                (await waitFor(() => visible('button[name="action_apply_preview"]'))).click();
+                (await waitFor(() => visible('a[name="belay_decisions"]'))).click();
+                await waitFor(() => document.body.innerText.includes('Applied'));
+            """,
+        )
+        self.assertEqual(request.state, "applied")
+        self.assertEqual(self.quote.amount_total, 116.16)
+
     def test_separate_api_calls_preview_apply_and_observe(self):
         key = self.env["res.users.apikeys"].with_user(self.seller)._generate(
             "rpc", "Belay correction test", datetime.now() + timedelta(minutes=10)

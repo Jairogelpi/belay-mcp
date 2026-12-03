@@ -6,7 +6,7 @@ import math
 import re
 from contextlib import closing
 
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 from odoo.fields import Command
 from odoo.tools import SQL
@@ -16,6 +16,47 @@ _LAB_REFERENCE = re.compile(r"BELAYDECISION-[0-9a-f]{32}")
 
 class CrmLead(models.Model):
     _inherit = "crm.lead"
+
+    belay_decision_receipt_ids = fields.One2many(
+        "belay.crm.decision.receipt", "lead_id", string="Decision history"
+    )
+    belay_correction_request_ids = fields.One2many(
+        "belay.crm.correction.request", "lead_id", string="Corrections"
+    )
+    belay_can_propose = fields.Boolean(compute="_compute_belay_can_propose")
+
+    @api.depends("name", "type", "partner_id", "belay_decision_receipt_ids.partner_id")
+    @api.depends_context("uid", "company")
+    def _compute_belay_can_propose(self):
+        for lead in self:
+            lead.belay_can_propose = bool(
+                lead.env.cr.dbname == "belay_crm_benchmark"
+                and lead.type == "opportunity"
+                and _LAB_REFERENCE.fullmatch(lead.name or "")
+                and any(
+                    not receipt.decision_id
+                    and receipt.create_uid == lead.env.user
+                    and receipt.partner_id == lead.partner_id
+                    for receipt in lead.belay_decision_receipt_ids
+                )
+            )
+
+    def action_belay_prepare_correction(self):
+        self.ensure_one()
+        self.check_access("read")
+        if not self.belay_can_propose:
+            raise UserError(
+                self.env._("This opportunity has no customer decision you can correct.")
+            )
+        return {
+            "type": "ir.actions.act_window",
+            "name": self.env._("Preview customer correction"),
+            "res_model": "belay.crm.correction.preview",
+            "view_mode": "form",
+            "views": [(False, "form")],
+            "target": "new",
+            "context": {"default_lead_id": self.id},
+        }
 
     def _belay_check_lab(self, reference):
         if self.env.cr.dbname != "belay_crm_benchmark":
@@ -283,7 +324,18 @@ class CrmLead(models.Model):
         plan = self._belay_correction_plan(orders, replacement, decision)
         if not plan["digest"] or preview_digest != plan["digest"]:
             raise UserError(self.env._("The current correction requires a new preview."))
-        request = self.env["belay.crm.correction.request"]._belay_create_record(
+        requests = self.env["belay.crm.correction.request"]
+        previous = requests.search(
+            [
+                ("decision_id", "=", decision.id),
+                ("replacement_id", "=", replacement.id),
+                ("create_uid", "=", self.env.uid),
+                ("state", "in", ["pending", "approved"]),
+            ]
+        ).filtered(lambda request: request.plan["digest"] == preview_digest)
+        if previous:
+            return previous[0].id
+        request = requests._belay_create_record(
             {
                 "company_id": self.company_id.id,
                 "decision_id": decision.id,
@@ -294,16 +346,24 @@ class CrmLead(models.Model):
         )
         return request.id
 
-    def _belay_execute_approved_correction(
+    def _belay_revalidate_preview(
         self, expected_partner_id, replacement_partner_id, preview_digest
     ):
-        """Revalidate the preview under locks and verify the resulting business state."""
         orders, replacement, decision = self._belay_correction_scope(
             expected_partner_id, replacement_partner_id
         )
         plan = self._belay_correction_plan(orders, replacement, decision)
         if not plan["digest"] or preview_digest != plan["digest"]:
             raise UserError(self.env._("The current correction requires a new preview."))
+        return orders, replacement, plan
+
+    def _belay_execute_approved_correction(
+        self, expected_partner_id, replacement_partner_id, preview_digest
+    ):
+        """Revalidate the preview under locks and verify the resulting business state."""
+        orders, replacement, plan = self._belay_revalidate_preview(
+            expected_partner_id, replacement_partner_id, preview_digest
+        )
         with self.env.cr.savepoint():
             observed = self._belay_change_customer(orders, replacement)
             if observed != plan["after"]:
