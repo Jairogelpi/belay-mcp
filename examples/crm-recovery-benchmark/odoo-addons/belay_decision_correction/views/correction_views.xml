@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="view_correction_preview_form" model="ir.ui.view">
+        <field name="name">belay.crm.correction.preview.form</field>
+        <field name="model">belay.crm.correction.preview</field>
+        <field name="arch" type="xml">
+            <form string="Preview customer correction">
+                <group>
+                    <field name="lead_id" options="{'no_open': True}"/>
+                    <field name="lead_reference" invisible="1"/>
+                    <field name="original_partner_id" options="{'no_open': True}"/>
+                    <field name="replacement_id"
+                           domain="[('ref', '=like', lead_reference + '-%'), ('id', '!=', original_partner_id)]"
+                           options="{'no_create': True, 'no_open': True}"/>
+                </group>
+                <field name="can_submit" invisible="1"/>
+                <field name="preview_html" nolabel="1" readonly="1"/>
+                <footer>
+                    <button name="action_submit" type="object" string="Request review"
+                            class="btn-primary" invisible="not can_submit"/>
+                    <button name="action_preview" type="object" string="Calculate preview"
+                            invisible="can_submit" class="btn-primary"/>
+                    <button string="Close" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_correction_request_form" model="ir.ui.view">
+        <field name="name">belay.crm.correction.request.form</field>
+        <field name="model">belay.crm.correction.request</field>
+        <field name="arch" type="xml">
+            <form string="Customer correction" create="0" edit="0" delete="0">
+                <header>
+                    <button name="action_approve_preview" type="object" string="Approve preview"
+                            class="btn-primary" invisible="not can_review"/>
+                    <button name="action_reject_preview" type="object" string="Reject"
+                            invisible="not can_review"/>
+                    <button name="action_apply_preview" type="object" string="Apply correction"
+                            class="btn-primary" invisible="not can_apply"/>
+                    <field name="state" widget="statusbar" statusbar_visible="pending,approved,applied"/>
+                </header>
+                <sheet>
+                    <field name="can_review" invisible="1"/>
+                    <field name="can_apply" invisible="1"/>
+                    <div class="oe_title"><h1>Customer correction</h1></div>
+                    <group>
+                        <group>
+                            <field name="lead_id" string="Opportunity" options="{'no_open': True}"/>
+                            <field name="original_partner_id" options="{'no_open': True}"/>
+                            <field name="replacement_id" options="{'no_open': True}"/>
+                        </group>
+                        <group>
+                            <field name="create_uid" string="Requested by"/>
+                            <field name="create_date" string="Requested at"/>
+                            <field name="reviewer_id" invisible="not reviewer_id"/>
+                            <field name="reviewed_at" invisible="not reviewed_at"/>
+                            <field name="applied_at" invisible="not applied_at"/>
+                        </group>
+                    </group>
+                    <separator string="Recorded preview"/>
+                    <field name="preview_html" nolabel="1" readonly="1"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_correction_request_list" model="ir.ui.view">
+        <field name="name">belay.crm.correction.request.list</field>
+        <field name="model">belay.crm.correction.request</field>
+        <field name="arch" type="xml">
+            <list string="Correction reviews" create="0" edit="0" delete="0" default_order="id desc">
+                <field name="lead_id" string="Opportunity"/>
+                <field name="original_partner_id"/>
+                <field name="replacement_id"/>
+                <field name="create_uid" string="Requested by"/>
+                <field name="state" widget="badge" decoration-warning="state == 'pending'"
+                       decoration-info="state == 'approved'" decoration-success="state == 'applied'"/>
+                <field name="reviewer_id" optional="show"/>
+                <field name="create_date" string="Requested at" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_correction_reviews" model="ir.actions.act_window">
+        <field name="name">Correction reviews</field>
+        <field name="res_model">belay.crm.correction.request</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <menuitem id="menu_correction_reviews" name="Correction reviews" sequence="40"
+              action="action_correction_reviews" groups="group_correction_reviewer"/>
+</odoo>

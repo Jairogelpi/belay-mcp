@@ -33,6 +33,35 @@ odoo-bin -d belay_crm_benchmark \
 ```
 
 Use `-u belay_decision_correction` instead of `-i` on an existing lab.
+
+## Review a correction in Odoo
+
+1. As the account that created the synthetic opportunity and quotation, open
+   the opportunity and select **Decisions**. The tab shows the recorded
+   customer, account, and quotation. Existing historical receipts stay
+   unchanged after a correction.
+2. Select **Correct customer**, choose the replacement customer from the same
+   fixture, and select **Calculate preview**. Compare the pricelist, fiscal
+   position, taxes, and totals. The preview leaves the business records
+   unchanged. A blocked quotation is listed with its reason.
+3. Select **Request review**. A different account in the same company with
+   the **Belay Correction Reviewer** group opens **Correction reviews** and
+   approves or rejects the recorded preview.
+4. As the requester, reopen the correction from **Decisions** and select
+   **Apply correction**. The correction stays in the opportunity's history
+   with the requester, reviewer, and time of application.
+
+Approval and application check that the preview still matches current business
+data. If a change invalidates it, open a fresh preview and submit that plan for
+review. Resubmitting the same active preview opens its existing request.
+
+The browser regression uses two Odoo logins. To run it in a test environment,
+install Chromium and the Python `websocket-client` package used by Odoo's
+`HttpCase`, then use
+`--test-tags=/belay_decision_correction:TestDecisionCorrectionAPI.test_decisions_tab_in_the_browser_with_two_accounts`.
+
+## JSON-2 integration
+
 The tests cover the following workflow with separately authenticated JSON-2
 accounts.
 
