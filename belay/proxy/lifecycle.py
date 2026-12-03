@@ -304,7 +304,13 @@ class Lifecycle:
                 SagaExecutor(ledger=self.ledger, contract_set=self.contract_set)
             )
 
-    def start_session(self, initiated_by: str, on_behalf_of: str | None = None) -> None:
+    def start_session(
+        self,
+        initiated_by: str,
+        on_behalf_of: str | None = None,
+        *,
+        routing_hash: str | None = None,
+    ) -> None:
         """Emit `session_started` / `contract_set_pinned`, fixing this session's `set_hash`.
 
         `initiated_by` is required (E14, plan-v2): an unattributed session
@@ -334,6 +340,8 @@ class Lifecycle:
             "tool_count": len(self.contract_set.contracts),
             "policy_hash": self._policy_hash,
         }
+        if routing_hash is not None:
+            payload["routing_hash"] = routing_hash
         if self.intent_contract is not None:
             from belay.canonical import canonical_hash
 

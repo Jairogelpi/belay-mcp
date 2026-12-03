@@ -9,12 +9,22 @@ official SDK's `ClientSession`.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Any
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any, Protocol
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import CallToolResult, Tool, ToolAnnotations
+
+from belay.proxy.config import WrapConfig, qualified_tool
+
+
+class Upstream(Protocol):
+    async def list_tools(self) -> list[Tool]: ...
+
+    def annotations_for(self, tool: str) -> ToolAnnotations | None: ...
+
+    async def call_tool(self, tool: str, args: dict[str, Any]) -> CallToolResult: ...
 
 
 class UpstreamClient:
@@ -41,7 +51,7 @@ class UpstreamClient:
 
 @asynccontextmanager
 async def connect_stdio(
-    command: str, args: list[str], env: dict[str, str] | None = None
+    command: str, args: list[str], env: dict[str, str] | None = None, *, cwd: str | None = None
 ) -> AsyncIterator[UpstreamClient]:
     """Launch `command args...` as a stdio MCP server and connect a client to it.
 
@@ -50,9 +60,55 @@ async def connect_stdio(
     own `os.environ` through here so the upstream subprocess sees the same
     configuration (e.g. `examples/fs-server`'s `BELAY_FS_ROOT`) as `belay run`.
     """
-    params = StdioServerParameters(command=command, args=args, env=env)
+    params = StdioServerParameters(command=command, args=args, env=env, cwd=cwd)
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         client = UpstreamClient(session)
         await client.list_tools()
         yield client
+
+
+class UpstreamGroup:
+    """Route qualified MCP names to independent sessions."""
+
+    def __init__(self, clients: dict[str, UpstreamClient]) -> None:
+        self._clients = clients
+
+    async def list_tools(self) -> list[Tool]:
+        tools: list[Tool] = []
+        for namespace, client in self._clients.items():
+            tools.extend(
+                tool.model_copy(update={"name": qualified_tool(namespace, tool.name)})
+                for tool in await client.list_tools()
+            )
+        return tools
+
+    def annotations_for(self, tool: str) -> ToolAnnotations | None:
+        namespace, _, raw_tool = tool.partition("__")
+        client = self._clients.get(namespace)
+        return client.annotations_for(raw_tool) if client is not None and raw_tool else None
+
+    async def call_tool(self, tool: str, args: dict[str, Any]) -> CallToolResult:
+        namespace, _, raw_tool = tool.partition("__")
+        client = self._clients.get(namespace)
+        if client is None or not raw_tool:
+            raise ValueError(f"No upstream route for tool {tool!r}")
+        return await client.call_tool(raw_tool, args)
+
+
+@asynccontextmanager
+async def connect_upstreams(
+    config: WrapConfig, env: dict[str, str] | None = None
+) -> AsyncIterator[Upstream]:
+    if config.upstream is not None:
+        async with connect_stdio(config.upstream.command, config.upstream.args, env=env) as client:
+            yield client
+        return
+
+    async with AsyncExitStack() as stack:
+        clients = {}
+        for namespace, upstream in config.upstreams.items():
+            clients[namespace] = await stack.enter_async_context(
+                connect_stdio(upstream.command, upstream.args, env=env, cwd=upstream.cwd)
+            )
+        yield UpstreamGroup(clients)
