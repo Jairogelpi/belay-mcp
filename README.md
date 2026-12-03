@@ -267,6 +267,56 @@ get a byte-identical-in-content, differently-timed replacement.
 
 ## Advanced setup
 
+### One connection for several MCP servers
+
+Set `upstreams` in a gateway JSON file to put several stdio MCP servers
+behind one Belay connection. Each server gets its own name and contract
+files. A client sees qualified tools such as `files__write_file` and
+`git__git_status`. Belay records the qualified name on every applicable
+step and uses the same server for capture, compensation and verification.
+
+For example, save this as `gateway.json` in a checkout with the Filesystem
+and Git packs. Point the launch arguments at a disposable Git repository.
+The Filesystem server requires Node/npm. The Git server requires
+`mcp-server-git` in the Python environment used to launch it.
+
+```json
+{
+  "db": "gateway.db",
+  "upstreams": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2026.7.10", "./workspace"],
+      "contracts": ["packs/filesystem/contracts.yaml"]
+    },
+    "git": {
+      "command": "python",
+      "args": ["-m", "mcp_server_git", "-r", "./workspace"],
+      "contracts": ["packs/git/contracts.yaml"]
+    }
+  }
+}
+```
+
+```sh
+belay init --config gateway.json --client auto
+belay approvals list --db gateway.db
+belay rewind SESSION_ID --config gateway.json --dry-run
+```
+
+Server names start with a lowercase letter and may contain lowercase
+letters, digits and hyphens. The ledger, contract paths and optional
+per-server `cwd` are relative to the gateway file. The default `cwd` for
+these servers is the gateway file's directory. Keep the tool names inside
+contract documents in the server's original form. Policy rules that name
+an exposed tool use the qualified name.
+
+Use the same routing and contract set when rewinding or replaying a
+gateway session. The first ledger event binds those settings. Calls in
+one gateway session execute in sequence. Close the agent session before
+rewinding it. The set of recoverable effects still depends on each tool's
+contract, including the [limitations of the Git pack](packs/git/pack.yaml).
+
 ### Native Agent Gate: `belay hooks install` (E18)
 
 ```bash

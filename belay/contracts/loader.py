@@ -71,6 +71,11 @@ def load_contract_set(paths: Sequence[str | Path]) -> ContractSet:
                 ) from exc
             contracts[contract.tool] = contract
 
+    return build_contract_set(contracts)
+
+
+def build_contract_set(contracts: dict[str, Contract]) -> ContractSet:
+    """Hash a mapping of already validated contracts using the loader's canonical form."""
     canonical_payload = {
         tool: contracts[tool].model_dump(mode="json", by_alias=True, exclude_none=True)
         for tool in sorted(contracts)

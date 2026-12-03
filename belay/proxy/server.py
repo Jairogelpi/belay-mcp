@@ -13,8 +13,10 @@ non-error `pending_approval` result instead of either.
 from __future__ import annotations
 
 import json
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any
 
+import anyio
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
@@ -25,7 +27,7 @@ from belay.executor.saga import UpstreamToolError
 from belay.ledger.store import LedgerStore
 from belay.policy.model import PolicyDoc, default_policy
 from belay.proxy.lifecycle import Lifecycle
-from belay.proxy.upstream import UpstreamClient
+from belay.proxy.upstream import Upstream
 
 _RESERVED_ARG_SCHEMAS: dict[str, dict[str, str]] = {
     "_belay_intent": {
@@ -69,19 +71,24 @@ def _declare_tool_schemas(tool: Tool) -> Tool:
 
 
 class BelayProxyServer:
-    """The Belay MCP server: agent-facing, backed by one upstream + one contract set."""
+    """The agent-facing gateway, with one lifecycle and a shared contract set."""
 
     def __init__(
         self,
-        upstream: UpstreamClient,
+        upstream: Upstream,
         contract_set: ContractSet,
         ledger: LedgerStore,
         session_id: str,
         unsafe_passthrough_tools: frozenset[str] = frozenset(),
         policy: PolicyDoc | None = None,
         intent_contract: Any = None,
+        *,
+        serialize_calls: bool = False,
     ) -> None:
         self._upstream = upstream
+        self._call_lock: AbstractAsyncContextManager[None] = (
+            anyio.Lock() if serialize_calls else nullcontext()
+        )
         self.lifecycle = Lifecycle(
             contract_set=contract_set,
             unsafe_passthrough_tools=unsafe_passthrough_tools,
@@ -105,61 +112,65 @@ class BelayProxyServer:
 
         @self._server.call_tool()  # type: ignore[untyped-decorator]
         async def _call_tool(name: str, arguments: dict[str, Any]) -> CallToolResult:
-            annotations = self._upstream.annotations_for(name)
-            read_only_hint = bool(annotations and annotations.readOnlyHint)
+            async with self._call_lock:
+                return await self._govern_tool_call(name, arguments)
 
-            # `_belay_intent`/`_belay_test_ref`: optional, reserved arg keys an agent
-            # can set to label which subgoal a call belongs to (see `belay rewind
-            # --intent`) and which test demonstrates it was necessary (see `belay
-            # causal`) -- adoption/DX, not spec-numbered. Stripped here so the
-            # upstream never sees them; recorded on the ledger's `plan_created`
-            # event instead.
-            call_args = dict(arguments)
-            intent_id = call_args.pop("_belay_intent", None)
-            test_ref = call_args.pop("_belay_test_ref", None)
+    async def _govern_tool_call(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+        annotations = self._upstream.annotations_for(name)
+        read_only_hint = bool(annotations and annotations.readOnlyHint)
 
-            async def executor(tool: str, args: dict[str, Any]) -> CallToolResult:
-                return await self._upstream.call_tool(tool, args)
+        # `_belay_intent`/`_belay_test_ref`: optional, reserved arg keys an agent
+        # can set to label which subgoal a call belongs to (see `belay rewind
+        # --intent`) and which test demonstrates it was necessary (see `belay
+        # causal`) -- adoption/DX, not spec-numbered. Stripped here so the
+        # upstream never sees them; recorded on the ledger's `plan_created`
+        # event instead.
+        call_args = dict(arguments)
+        intent_id = call_args.pop("_belay_intent", None)
+        test_ref = call_args.pop("_belay_test_ref", None)
 
-            try:
-                result = await self.lifecycle.govern_and_execute(
-                    name,
-                    call_args,
-                    read_only_hint=read_only_hint,
-                    executor=executor,
-                    intent_id=intent_id,
-                    test_ref=test_ref,
-                )
-            except BelayError as exc:
-                return CallToolResult(
-                    content=[TextContent(type="text", text=json.dumps(exc.to_dict()))],
-                    isError=True,
-                )
-            except UpstreamToolError as exc:
-                result = exc.result
-            if isinstance(result, CallToolResult):
-                # E16: fold the allow-path Explanation into `meta` (MCP's
-                # out-of-band extension field, spec-exempt from the tool's
-                # declared `outputSchema`) -- NOT `structuredContent`, which
-                # real upstreams often validate strictly
-                # (`additionalProperties: false`); putting it there broke
-                # every such upstream (found wrapping the real
-                # `@modelcontextprotocol/server-filesystem`). `content`/
-                # `structuredContent` stay untouched either way.
-                explanation = self.lifecycle.last_explanation
-                if explanation is not None:
-                    meta = dict(result.meta or {})
-                    meta.setdefault("belay/explanation", explanation)
-                    result = result.model_copy(update={"meta": meta})
-                return result
-            # A structured, non-error status payload (spec §7.3
-            # `pending_approval`). The output schema advertises this shape
-            # alongside the tool's successful upstream response.
-            return CallToolResult(
-                content=[TextContent(type="text", text=json.dumps(result))],
-                structuredContent=result,
-                isError=False,
+        async def executor(tool: str, args: dict[str, Any]) -> CallToolResult:
+            return await self._upstream.call_tool(tool, args)
+
+        try:
+            result = await self.lifecycle.govern_and_execute(
+                name,
+                call_args,
+                read_only_hint=read_only_hint,
+                executor=executor,
+                intent_id=intent_id,
+                test_ref=test_ref,
             )
+        except BelayError as exc:
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(exc.to_dict()))],
+                isError=True,
+            )
+        except UpstreamToolError as exc:
+            result = exc.result
+        if isinstance(result, CallToolResult):
+            # E16: fold the allow-path Explanation into `meta` (MCP's
+            # out-of-band extension field, spec-exempt from the tool's
+            # declared `outputSchema`) -- NOT `structuredContent`, which
+            # real upstreams often validate strictly
+            # (`additionalProperties: false`); putting it there broke
+            # every such upstream (found wrapping the real
+            # `@modelcontextprotocol/server-filesystem`). `content`/
+            # `structuredContent` stay untouched either way.
+            explanation = self.lifecycle.last_explanation
+            if explanation is not None:
+                meta = dict(result.meta or {})
+                meta.setdefault("belay/explanation", explanation)
+                result = result.model_copy(update={"meta": meta})
+            return result
+        # A structured, non-error status payload (spec §7.3
+        # `pending_approval`). The output schema advertises this shape
+        # alongside the tool's successful upstream response.
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(result))],
+            structuredContent=result,
+            isError=False,
+        )
 
     async def run_stdio(self) -> None:
         """Serve over stdio (E3's minimum required transport, spec Appendix C)."""
