@@ -84,7 +84,7 @@ class IdempotencyRow(Base):
     """One row per idempotency key seen by the saga executor (spec §8.1).
 
     `status` is `"calling"` from the moment the upstream call is issued
-    until its result is durably recorded (`"done"`) — the window a crash
+    until its result is durably recorded (`"done"` or `"mcp_error"`) — the window a crash
     between `calling` and `result_recorded` can land in (spec §8.1
     paragraph 2), which is exactly what `belay/executor/recovery.py`
     reconciles on restart.

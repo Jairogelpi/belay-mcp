@@ -1,7 +1,7 @@
 """MCP-facing server surface presented to the agent (spec §3, Appendix C).
 
-Belay is an MCP server toward the agent. `BelayProxyServer` lists the
-upstream's tools verbatim and, on every `call_tool`, runs the request
+Belay is an MCP server toward the agent. `BelayProxyServer` advertises the
+upstream's tools with Belay's I/O extensions and runs every `call_tool`
 through `belay.proxy.lifecycle.Lifecycle` (resolve -> plan -> policy ->
 approval -> execute) before delegating the actual call to the upstream
 client. Every call emits its ledger events; `contract_missing` and other
@@ -21,6 +21,7 @@ from mcp.types import CallToolResult, TextContent, Tool
 
 from belay.contracts.model import ContractSet
 from belay.errors import BelayError
+from belay.executor.saga import UpstreamToolError
 from belay.ledger.store import LedgerStore
 from belay.policy.model import PolicyDoc, default_policy
 from belay.proxy.lifecycle import Lifecycle
@@ -36,25 +37,35 @@ _RESERVED_ARG_SCHEMAS: dict[str, dict[str, str]] = {
         "description": "Belay: test reference (belay causal).",
     },
 }
+_PENDING_APPROVAL_SCHEMA = {
+    "type": "object",
+    "required": ["status", "approval_id", "poll_after_ms"],
+    "properties": {
+        "status": {"const": "pending_approval"},
+        "approval_id": {"type": "string"},
+        "poll_after_ms": {"type": "integer"},
+        "explanation": {"type": "object"},
+    },
+}
 
 
-def _declare_reserved_args(tool: Tool) -> Tool:
-    """Add Belay's reserved arg keys to `tool`'s declared `inputSchema` (adoption/DX).
-
-    Without this, a strict MCP client validating a call's arguments against
-    the tool's own schema can reject `_belay_intent`/`_belay_test_ref`
-    outright (or an agent simply never discovers they exist) -- found in
-    review. Additive only: never touches `required`, never overwrites an
-    upstream property of the same name (an upstream that already defines
-    one of these names wins), and the underlying `Tool` model is otherwise
-    passed through unchanged.
-    """
+def _declare_tool_schemas(tool: Tool) -> Tool:
+    """Advertise reserved arguments and the pending approval response (§7.3)."""
     schema = dict(tool.inputSchema or {"type": "object"})
     properties = dict(schema.get("properties") or {})
     for key, prop_schema in _RESERVED_ARG_SCHEMAS.items():
         properties.setdefault(key, prop_schema)
     schema["properties"] = properties
-    return tool.model_copy(update={"inputSchema": schema})
+    updates: dict[str, Any] = {"inputSchema": schema}
+    if tool.outputSchema is not None:
+        # A separate schema resource keeps upstream local $refs rooted in
+        # the upstream schema after it becomes one branch of the union.
+        upstream = {"$id": "urn:belay:upstream-output", **tool.outputSchema}
+        updates["outputSchema"] = {
+            "type": "object",
+            "anyOf": [upstream, _PENDING_APPROVAL_SCHEMA],
+        }
+    return tool.model_copy(update=updates)
 
 
 class BelayProxyServer:
@@ -90,7 +101,7 @@ class BelayProxyServer:
         @self._server.list_tools()  # type: ignore[untyped-decorator, no-untyped-call]
         async def _list_tools() -> list[Tool]:
             tools = await self._upstream.list_tools()
-            return [_declare_reserved_args(tool) for tool in tools]
+            return [_declare_tool_schemas(tool) for tool in tools]
 
         @self._server.call_tool()  # type: ignore[untyped-decorator]
         async def _call_tool(name: str, arguments: dict[str, Any]) -> CallToolResult:
@@ -124,6 +135,8 @@ class BelayProxyServer:
                     content=[TextContent(type="text", text=json.dumps(exc.to_dict()))],
                     isError=True,
                 )
+            except UpstreamToolError as exc:
+                result = exc.result
             if isinstance(result, CallToolResult):
                 # E16: fold the allow-path Explanation into `meta` (MCP's
                 # out-of-band extension field, spec-exempt from the tool's
@@ -140,11 +153,8 @@ class BelayProxyServer:
                     result = result.model_copy(update={"meta": meta})
                 return result
             # A structured, non-error status payload (spec §7.3
-            # `pending_approval`) -- not a raw error, not the upstream's
-            # result shape either. `structuredContent` is set too so MCP
-            # clients that validate against the tool's declared
-            # `outputSchema` (an open object schema for every example tool)
-            # still accept it.
+            # `pending_approval`). The output schema advertises this shape
+            # alongside the tool's successful upstream response.
             return CallToolResult(
                 content=[TextContent(type="text", text=json.dumps(result))],
                 structuredContent=result,
