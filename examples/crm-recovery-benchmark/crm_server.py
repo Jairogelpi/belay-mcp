@@ -68,12 +68,12 @@ def server(
             "remove_imported_contact",
             contact_id="$.input.contact_id",
             expected_email="$.input.email",
+            expected_version="$.output.structuredContent.version",
         )
     )
     def create_contact(contact_id: str, email: str) -> dict[str, Any]:
         """Insert a new contact without replacing an existing row."""
-        contacts.create(contact_id, email)
-        return {"contact_id": contact_id}
+        return {"contact_id": contact_id, "version": contacts.create(contact_id, email)}
 
     @mcp.tool()
     def restore_contact_email(
@@ -86,9 +86,11 @@ def server(
         return {"ok": True}
 
     @mcp.tool()
-    def remove_imported_contact(contact_id: str, expected_email: str) -> dict[str, Any]:
-        """Remove a contact created by this import if its email is unchanged."""
-        contacts.remove(contact_id, expected_email)
+    def remove_imported_contact(
+        contact_id: str, expected_email: str, expected_version: str | None = None
+    ) -> dict[str, Any]:
+        """Remove an untouched contact created by this import."""
+        contacts.remove(contact_id, expected_email, expected_version)
         return {"ok": True}
 
     @mcp.tool(meta={"dev.chronomcp/compensate": {"reversibility": "irreversible"}})
