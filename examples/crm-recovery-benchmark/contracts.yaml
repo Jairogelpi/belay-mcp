@@ -1,0 +1,53 @@
+belay_contract: '0.1'
+tool: update_contact_email
+summary: Update one contact email during a CRM import
+effects:
+  - {type: update, resource: crm.contact, count: '1'}
+reversibility: reversible
+capture:
+  tool: get_contact
+  args: {contact_id: '$args.contact_id'}
+  as: before
+undo:
+  tool: restore_contact_email
+  args:
+    contact_id: '$args.contact_id'
+    expected_email: '$args.email'
+    previous_email: '$result.previous_email'
+verification:
+  tool: verify_contact
+  args: {contact_id: '$args.contact_id', expected_email: '$result.previous_email'}
+---
+belay_contract: '0.1'
+tool: create_contact
+summary: Insert a new contact during a CRM import
+effects:
+  - {type: create, resource: crm.contact, count: '1'}
+reversibility: reversible
+capture:
+  tool: get_contact
+  args: {contact_id: '$args.contact_id'}
+  as: before
+undo:
+  tool: remove_imported_contact
+  args:
+    contact_id: '$args.contact_id'
+    expected_email: '$args.email'
+    expected_version: '$result.version'
+verification:
+  tool: verify_contact
+  args: {contact_id: '$args.contact_id', expected_email: '$state.before.email'}
+---
+belay_contract: '0.1'
+tool: send_notice
+summary: Send a notice to the simulated external outbox
+effects:
+  - {type: send, resource: crm.notice, count: '1'}
+reversibility: irreversible
+---
+belay_contract: '0.1'
+tool: reject_import_line
+summary: Validate the next imported row and raise before any write
+effects:
+  - {type: read, resource: crm.contact, count: '1'}
+reversibility: irreversible

@@ -1,0 +1,1368 @@
+{
+  "belay_commit": "ab84c8716737148743f243b46a6440683e0334bb",
+  "chronomcp_commit": "10803b54702a1a26805f45d713fc86c37c75484b",
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16",
+    "node": "v24.22.3"
+  },
+  "runs_per_case": 3,
+  "strict_output": true,
+  "backend": "odoo-json2",
+  "odoo": {
+    "odoo_commit": "64caf95d1f6cc918b1448acd1763ba0477d2b0c6",
+    "postgres_version": "18.6"
+  },
+  "successful_gated_call_ms": {
+    "belay": {
+      "samples": 27,
+      "p50": 530.415,
+      "p95": 632.473
+    },
+    "chronomcp": {
+      "samples": 27,
+      "p50": 31.7,
+      "p95": 47.007
+    }
+  },
+  "runs": [
+    {
+      "run": 1,
+      "product": "belay",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 626.768
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 1,
+      "product": "chronomcp",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 1.559
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 1,
+      "product": "belay",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 537.073
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 531.163
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 493.008
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored"
+      },
+      "recovery_status": "restored",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1356.463
+    },
+    {
+      "run": 1,
+      "product": "chronomcp",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 34.462
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 27.461
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 75.512
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 1,
+      "product": "belay",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 573.456
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 425.356
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 492.938
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 428.907
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored",
+        "send_notice": "skipped"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1317.381
+    },
+    {
+      "run": 1,
+      "product": "chronomcp",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 33.205
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 4.215
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 26.366
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 71.131
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "compensated",
+        "send_notice": "irreversible",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 1,
+      "product": "belay",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 498.445
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 506.308
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 464.726
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1396.69
+    },
+    {
+      "run": 1,
+      "product": "chronomcp",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 47.007
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 28.362
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 56.287
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensation_failed"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 1,
+      "product": "belay",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 617.892
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 436.876
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 449.345
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1262.969
+    },
+    {
+      "run": 1,
+      "product": "chronomcp",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 31.7
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 27.396
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 47.005
+        }
+      ],
+      "false_recovery_success": true,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "belay",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 423.086
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "chronomcp",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 1.479
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "belay",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 520.03
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 461.15
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 459.628
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored"
+      },
+      "recovery_status": "restored",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1780.542
+    },
+    {
+      "run": 2,
+      "product": "chronomcp",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 53.003
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 40.823
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 314.659
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "belay",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 738.241
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 522.861
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 580.234
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 497.477
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored",
+        "send_notice": "skipped"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1342.741
+    },
+    {
+      "run": 2,
+      "product": "chronomcp",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 32.259
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 4.215
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 28.352
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 70.725
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "compensated",
+        "send_notice": "irreversible",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "belay",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 537.292
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 530.415
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 392.481
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1384.991
+    },
+    {
+      "run": 2,
+      "product": "chronomcp",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 45.117
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 28.94
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 65.175
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensation_failed"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 2,
+      "product": "belay",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 609.358
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 568.484
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 464.896
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1419.371
+    },
+    {
+      "run": 2,
+      "product": "chronomcp",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 36.042
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 32.291
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 49.161
+        }
+      ],
+      "false_recovery_success": true,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "belay",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 464.339
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "chronomcp",
+      "case": "rejected",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": true,
+          "ms": 1.448
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 1,
+      "outcomes": {},
+      "recovery_status": null,
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "belay",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 632.473
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 577.136
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 448.18
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored"
+      },
+      "recovery_status": "restored",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1588.716
+    },
+    {
+      "run": 3,
+      "product": "chronomcp",
+      "case": "clean_recovery",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 31.749
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 31.224
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 74.647
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "belay",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 484.877
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 380.811
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 470.068
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 438.482
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "restored",
+        "send_notice": "skipped"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1315.288
+    },
+    {
+      "run": 3,
+      "product": "chronomcp",
+      "case": "irreversible_notice",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": [
+          [
+            "C100",
+            "imported"
+          ]
+        ]
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 33.392
+        },
+        {
+          "tool": "send_notice",
+          "tool_error": false,
+          "ms": 4.67
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 27.681
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 72.047
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 4,
+      "outcomes": {
+        "create_contact": "compensated",
+        "send_notice": "irreversible",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "belay",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 484.318
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 420.556
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 419.623
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1195.149
+    },
+    {
+      "run": 3,
+      "product": "chronomcp",
+      "case": "concurrent_edit",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "operator@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 32.915
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 27.464
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 56.517
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensation_failed"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    },
+    {
+      "run": 3,
+      "product": "belay",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 532.941
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 574.997
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 475.022
+        }
+      ],
+      "false_recovery_success": false,
+      "chain_valid": true,
+      "trusted_signature_valid": true,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "restored",
+        "update_contact_email": "failed"
+      },
+      "recovery_status": "partial",
+      "failed_forward_step_committed": false,
+      "recovery_ms": 1563.156
+    },
+    {
+      "run": 3,
+      "product": "chronomcp",
+      "case": "wrong_restore",
+      "before": {
+        "contacts": {
+          "C100": "before@example.test"
+        },
+        "outbox": []
+      },
+      "after": {
+        "contacts": {
+          "C100": "import@example.test"
+        },
+        "outbox": []
+      },
+      "calls": [
+        {
+          "tool": "update_contact_email",
+          "tool_error": false,
+          "ms": 41.078
+        },
+        {
+          "tool": "create_contact",
+          "tool_error": false,
+          "ms": 27.65
+        },
+        {
+          "tool": "reject_import_line",
+          "tool_error": true,
+          "ms": 52.517
+        }
+      ],
+      "false_recovery_success": true,
+      "chain_valid": true,
+      "trusted_signature_valid": null,
+      "approval_requests": 3,
+      "outcomes": {
+        "create_contact": "compensated",
+        "update_contact_email": "compensated"
+      },
+      "recovery_status": "automatic",
+      "failed_forward_step_committed": false,
+      "recovery_ms": null
+    }
+  ]
+}
